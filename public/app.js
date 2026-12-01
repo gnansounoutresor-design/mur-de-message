@@ -1,0 +1,235 @@
+(function(){
+  const board = document.getElementById('board');
+  const input = document.getElementById('composeInput');
+  const pinBtn = document.getElementById('pinBtn');
+  const charCount = document.getElementById('charCount');
+  const errorMsg = document.getElementById('errorMsg');
+  const wallDate = document.getElementById('wallDate');
+  const currentPseudo = document.getElementById('currentPseudo');
+  const composePseudo = document.getElementById('composePseudo');
+  const archiveNotice = document.getElementById('archiveNotice');
+  const loadOlderButton = document.getElementById('loadOlder');
+  const messagesById = new Map();
+  const palette = ['note-yellow','note-mint','note-coral','note-sky','note-lav'];
+  let visitorToken = null;
+  let nextCursor = null;
+  let today = null;
+  let loading = false;
+
+  function getVisitorToken(){
+    try{
+      let token = localStorage.getItem('mur-visitor-token');
+      if(!token){ token = crypto.randomUUID(); localStorage.setItem('mur-visitor-token', token); }
+      return token;
+    }catch{ return crypto.randomUUID(); }
+  }
+
+  function requestHeaders(extra={}){ return { ...extra, 'X-Visitor-Token': visitorToken }; }
+  async function responseError(res){
+    try{ return (await res.json()).error || `Erreur ${res.status}`; }
+    catch{ return `Erreur ${res.status}`; }
+  }
+
+  async function ensureSession(){
+    visitorToken = getVisitorToken();
+    const res = await fetch('/api/session', { method:'POST', headers:requestHeaders() });
+    if(!res.ok) throw new Error(await responseError(res));
+    const session = await res.json();
+    currentPseudo.textContent = session.pseudonym;
+    composePseudo.textContent = session.pseudonym;
+  }
+
+  async function updateToday(){
+    const res = await fetch('/api/walls');
+    if(!res.ok) throw new Error(await responseError(res));
+    const info = await res.json();
+    const wasShowingToday = !today || wallDate.value === today;
+    const hadSelectedDate = Boolean(wallDate.value);
+    today = info.today;
+    wallDate.max = today;
+    if(wasShowingToday && wallDate.value !== today){
+      wallDate.value = today;
+      if(hadSelectedDate) await resetAndLoad();
+    }
+    updateArchiveMode();
+  }
+
+  function updateArchiveMode(){
+    const isToday = wallDate.value === today;
+    archiveNotice.hidden = isToday;
+    input.disabled = !isToday;
+    pinBtn.disabled = !isToday;
+    pinBtn.title = isToday ? '' : 'Les archives sont en lecture seule';
+  }
+
+  function formatTime(ts){ return new Date(ts).toLocaleTimeString('fr-FR', {hour:'2-digit', minute:'2-digit'}); }
+  function formatWallDate(value){
+    const [year, month, day] = value.split('-').map(Number);
+    return new Intl.DateTimeFormat('fr-FR', {weekday:'long', day:'numeric', month:'long', year:'numeric', timeZone:'UTC'})
+      .format(new Date(Date.UTC(year, month - 1, day, 12)));
+  }
+  function hashStr(str){
+    let h=0;
+    for(let i=0;i<str.length;i++) h=(h*31+str.charCodeAt(i))|0;
+    return Math.abs(h);
+  }
+  function colorFor(id){ return palette[hashStr(id)%palette.length]; }
+  function rotationFor(id){ return (hashStr(id+'r')%13)-6; }
+  function escapeHtml(str){ const d=document.createElement('div'); d.textContent=str; return d.innerHTML; }
+
+  async function fetchMessages(cursor){
+    const params = new URLSearchParams({ date:wallDate.value, limit:'30' });
+    if(cursor) params.set('cursor', cursor);
+    const res = await fetch(`/api/messages?${params}`, { headers:requestHeaders() });
+    if(!res.ok) throw new Error(await responseError(res));
+    return res.json();
+  }
+
+  async function postMessage(text){
+    const res = await fetch('/api/messages', {
+      method:'POST',
+      headers:requestHeaders({ 'Content-Type':'application/json' }),
+      body:JSON.stringify({ text }),
+    });
+    if(!res.ok) throw new Error(await responseError(res));
+    return res.json();
+  }
+
+  async function likeMessage(id){
+    const res = await fetch(`/api/messages/${id}/like`, { method:'POST', headers:requestHeaders() });
+    if(!res.ok) throw new Error(await responseError(res));
+    return res.json();
+  }
+
+  async function deleteMessage(id){
+    const res = await fetch(`/api/messages/${id}`, { method:'DELETE', headers:requestHeaders() });
+    if(!res.ok) throw new Error(await responseError(res));
+  }
+
+  function renderNote(msg){
+    const el = document.createElement('div');
+    el.className = `note ${colorFor(msg.id)}`;
+    el.style.setProperty('--rot', `${rotationFor(msg.id)}deg`);
+    el.innerHTML = `
+      <div class="pin-dot"></div>
+      <div class="note-text">${escapeHtml(msg.text)}</div>
+      <div class="note-author">&mdash; ${escapeHtml(msg.author)}</div>
+      <div class="note-footer">
+        <button class="note-like${msg.likedByYou ? ' liked' : ''}" title="Aimer ce message" aria-label="Aimer ce message" ${msg.likedByYou ? 'disabled' : ''}>
+          ${msg.likedByYou ? '&#10084;' : '&#9825;'} <span class="like-count">${msg.likes}</span>
+        </button>
+        <div class="note-actions">
+          <span class="note-time">${formatTime(msg.ts)}</span>
+          <button class="note-del" title="Retirer ton message" aria-label="Retirer ton message" ${msg.isOwner ? '' : 'hidden'}>&times;</button>
+        </div>
+      </div>
+    `;
+
+    el.querySelector('.note-like').addEventListener('click', async (event) => {
+      const button = event.currentTarget;
+      if(msg.likedByYou || button.disabled) return;
+      button.disabled = true;
+      try{
+        const updated = await likeMessage(msg.id);
+        msg.likedByYou = true;
+        msg.likes = updated.likes;
+        button.classList.add('liked');
+        button.innerHTML = `&#10084; <span class="like-count">${updated.likes}</span>`;
+      }catch(error){ errorMsg.textContent = error.message; button.disabled = false; }
+    });
+
+    el.querySelector('.note-del').addEventListener('click', async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try{
+        await deleteMessage(msg.id);
+        messagesById.delete(msg.id);
+        await loadAndRender();
+      }catch(error){ errorMsg.textContent = error.message; button.disabled = false; }
+    });
+    return el;
+  }
+
+  function renderBoard(){
+    board.innerHTML = '';
+    if(messagesById.size === 0){
+      board.innerHTML = '<div class="empty-invite">Ce mur est encore vide. Épingle le premier mot du jour !</div>';
+      return;
+    }
+    const messages = [...messagesById.values()].sort((a,b) => b.ts-a.ts || b.id.localeCompare(a.id));
+    messages.forEach((message) => board.appendChild(renderNote(message)));
+  }
+
+  async function loadAndRender({append=false, quiet=false}={}){
+    if(loading || !wallDate.value) return;
+    loading = true;
+    loadOlderButton.disabled = true;
+    try{
+      const page = await fetchMessages(append ? nextCursor : null);
+      for(const message of page.messages) messagesById.set(message.id, message);
+      if(append || messagesById.size <= page.messages.length) nextCursor = page.nextCursor;
+      renderBoard();
+      board.setAttribute('aria-busy', 'false');
+      loadOlderButton.hidden = !nextCursor;
+    }catch(error){
+      board.setAttribute('aria-busy', 'false');
+      if(!messagesById.size){
+        board.innerHTML = `<div class="status-msg" role="status">${escapeHtml(error.message)} <button class="pin-btn" type="button" id="retryBtn">Réessayer</button></div>`;
+        document.getElementById('retryBtn').addEventListener('click', () => loadAndRender());
+      }
+      if(!quiet) errorMsg.textContent = error.message;
+    }finally{
+      loading = false;
+      loadOlderButton.disabled = false;
+    }
+  }
+
+  async function resetAndLoad(){
+    messagesById.clear();
+    nextCursor = null;
+    board.setAttribute('aria-busy', 'true');
+    board.innerHTML = '<div class="status-msg" role="status">Chargement du mur…</div>';
+    loadOlderButton.hidden = true;
+    document.querySelector('.wall-archive').firstChild.textContent = `Mur du ${formatWallDate(wallDate.value)} `;
+    updateArchiveMode();
+    await loadAndRender();
+  }
+
+  input.addEventListener('input', () => { charCount.textContent = `${input.value.length} / 220`; });
+  input.addEventListener('keydown', (event) => { if(event.key === 'Enter' && (event.metaKey || event.ctrlKey)) pinBtn.click(); });
+  wallDate.addEventListener('change', resetAndLoad);
+  loadOlderButton.addEventListener('click', () => loadAndRender({append:true}));
+
+  pinBtn.addEventListener('click', async () => {
+    const text = input.value.trim();
+    errorMsg.textContent = '';
+    if(!text || pinBtn.disabled) return;
+    pinBtn.disabled = true;
+    pinBtn.textContent = 'Épinglage…';
+    try{
+      await postMessage(text);
+      input.value = '';
+      charCount.textContent = '0 / 220';
+      await updateToday();
+      if(wallDate.value !== today) wallDate.value = today;
+      await resetAndLoad();
+    }catch(error){ errorMsg.textContent = error.message || 'Une erreur est survenue.'; }
+    finally{ pinBtn.textContent = 'Épingler au mur'; updateArchiveMode(); }
+  });
+
+  async function initialize(){
+    try{
+      await ensureSession();
+      await updateToday();
+      if(!wallDate.value) wallDate.value = today;
+      await resetAndLoad();
+    }catch(error){
+      errorMsg.textContent = error.message;
+      board.innerHTML = `<div class="status-msg" role="status">${escapeHtml(error.message)} <button class="pin-btn" type="button" id="startRetry">Réessayer</button></div>`;
+      document.getElementById('startRetry').addEventListener('click', initialize);
+    }
+  }
+  initialize();
+  window.setInterval(() => loadAndRender({quiet:true}), 20000);
+  window.setInterval(() => updateToday().catch(() => {}), 60000);
+})();

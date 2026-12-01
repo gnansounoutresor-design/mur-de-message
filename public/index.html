@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#6b4a31">
+<title>Mur de Messages</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --wood-dark:#4a3222; --wood:#6b4a31; --wood-light:#8a6242;
+    --cork:#c8a06a; --cork-dot:#a97f4c;
+    --ink:#2b2118; --ink-soft:#5a4d3f; --pin-red:#d64550;
+    --note-yellow:#f5d982; --note-mint:#a8d5ba; --note-coral:#f2a6a0;
+    --note-sky:#a8c8e8; --note-lav:#cdb8e8; --paper-cream:#fbf6ea;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0; padding:24px; background:#221a13; display:flex; justify-content:center;}
+  .wall-root{
+    font-family:'Inter',sans-serif; color:var(--ink); max-width:900px; width:100%;
+    background:
+      radial-gradient(circle at 1px 1px, var(--cork-dot) 1.2px, transparent 1.2px) 0 0/14px 14px,
+      var(--cork);
+    border:14px solid var(--wood);
+    border-image: linear-gradient(160deg, var(--wood-light), var(--wood-dark)) 1;
+    border-radius:6px; min-height:640px; position:relative; overflow:hidden;
+    box-shadow: inset 0 0 60px rgba(0,0,0,0.35), 0 8px 30px rgba(0,0,0,0.4);
+  }
+  .header-tape{ text-align:center; padding:28px 20px 10px; position:relative; z-index:2; }
+  .header-tape h1{
+    font-family:'Caveat',cursive; font-weight:700; font-size:52px; color:var(--paper-cream);
+    display:inline-block; background:rgba(43,33,24,0.72); padding:6px 34px;
+    transform:rotate(-2deg); border-radius:2px; box-shadow:0 6px 14px rgba(0,0,0,0.35); margin:0;
+  }
+  .header-tape p{ font-size:13px; letter-spacing:.04em; color:#f1e4c8; margin:12px 0 0; opacity:.85; }
+  .header-tape .api-tag{ font-size:11px; color:#f1e4c8; opacity:.55; margin-top:4px; }
+  .wall-controls{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:16px;padding:10px 20px 20px;color:#fbf6ea;font-size:13px;}
+  .wall-identity,.wall-archive{display:flex;align-items:center;gap:9px;background:rgba(43,33,24,.72);padding:9px 13px;border-radius:20px;}
+  .wall-identity strong{color:#f5d982;}
+  .wall-archive input{border:1px solid rgba(255,255,255,.25);border-radius:7px;background:#fbf6ea;color:#2b2118;padding:5px 8px;font:inherit;}
+
+  .compose-wrap{ display:flex; justify-content:center; padding:6px 20px 28px; position:relative; z-index:2; }
+  .compose-note{
+    background:var(--paper-cream); width:min(420px,92%); padding:18px 18px 14px;
+    border-radius:2px; box-shadow:0 10px 22px rgba(0,0,0,0.28); transform:rotate(-1deg); position:relative;
+  }
+  .compose-note::before{
+    content:""; position:absolute; top:-10px; left:50%; transform:translateX(-50%);
+    width:60px; height:20px; background:rgba(255,255,255,0.55); border:1px solid rgba(0,0,0,0.05);
+  }
+  .compose-as{font-size:12px;color:var(--ink-soft);margin:0 0 10px;}
+  .archive-notice{font-size:12px;text-align:center;color:#f1e4c8;margin:-12px 0 18px;}
+  .compose-note input[type="text"]{
+    width:100%; border:none; border-bottom:1px dashed rgba(43,33,24,0.25); background:transparent;
+    font-weight:600; font-size:12px; letter-spacing:.03em; color:var(--ink-soft); outline:none;
+    padding:0 0 6px; margin-bottom:8px;
+  }
+  .compose-note input[type="text"]::placeholder{color:#b0a488;}
+  .compose-note textarea{
+    width:100%; min-height:64px; resize:none; border:none; background:transparent;
+    font-family:'Caveat',cursive; font-size:22px; line-height:1.25; color:var(--ink); outline:none;
+  }
+  .compose-note textarea::placeholder{color:#9a8c73;}
+  .compose-footer{ display:flex; justify-content:space-between; align-items:center; margin-top:6px; }
+  .char-count{ font-size:11px; color:var(--ink-soft); }
+  .pin-btn{
+    font-weight:600; font-size:13px; background:var(--pin-red); color:#fff; border:none;
+    padding:8px 16px; border-radius:20px; cursor:pointer; box-shadow:0 3px 8px rgba(0,0,0,0.25);
+    transition:transform .12s ease;
+  }
+  .pin-btn:hover{transform:translateY(-1px);}
+  .pin-btn:disabled{opacity:.45; cursor:default; transform:none;}
+  .error-msg{ font-size:11px; color:var(--pin-red); margin-top:6px; min-height:14px; }
+  .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;}
+
+  .board{
+    position:relative; z-index:1; padding:10px 34px 46px; display:flex; flex-wrap:wrap;
+    gap:28px 22px; justify-content:center; align-content:flex-start; min-height:220px;
+  }
+  .status-msg{ text-align:center; color:#f1e4c8; font-size:13px; opacity:.8; padding:14px; width:100%; }
+  .load-older{display:block;margin:0 auto 24px;background:var(--paper-cream);color:var(--ink);border:0;border-radius:20px;padding:9px 16px;font-weight:600;cursor:pointer;}
+  .load-older[hidden]{display:none;}
+
+  .note{
+    width:170px; min-height:150px; padding:16px 14px 12px; border-radius:1px; position:relative;
+    box-shadow:0 8px 16px rgba(0,0,0,0.28); display:flex; flex-direction:column; justify-content:space-between;
+    animation:drop .35s cubic-bezier(.2,.9,.3,1.2) both; transform:rotate(var(--rot));
+  }
+  @keyframes drop{
+    from{opacity:0; transform:translateY(-24px) scale(.9) rotate(var(--rot));}
+    to{opacity:1; transform:translateY(0) scale(1) rotate(var(--rot));}
+  }
+  .note:hover{ z-index:5; box-shadow:0 14px 26px rgba(0,0,0,0.35); }
+  .pin-dot{
+    position:absolute; top:-9px; left:50%; transform:translateX(-50%); width:15px; height:15px;
+    border-radius:50%; background:radial-gradient(circle at 35% 30%, #ff8f8f, var(--pin-red) 60%, #8f1f27 100%);
+    box-shadow:0 2px 3px rgba(0,0,0,0.5);
+  }
+  .note-text{ font-family:'Caveat',cursive; font-size:20px; line-height:1.22; color:var(--ink); word-break:break-word; white-space:pre-wrap; }
+  .note-author{ font-family:'Caveat',cursive; font-weight:700; font-size:15px; color:rgba(43,33,24,0.65); margin-top:6px; text-align:right; }
+  .note-footer{ display:flex; justify-content:space-between; align-items:center; margin-top:8px; }
+  .note-time{ font-size:10px; color:rgba(43,33,24,0.55); }
+  .note-actions{ display:flex; align-items:center; gap:6px; }
+  .note-like{
+    font-weight:600; font-size:11px; background:rgba(255,255,255,0.45); border:none; color:var(--ink);
+    cursor:pointer; padding:3px 8px; border-radius:12px; transition:transform .12s ease, background .12s ease;
+  }
+  .note-like:hover{background:rgba(255,255,255,0.75);}
+  .note-like:active{transform:scale(0.92);}
+  .note-like.liked{color:var(--pin-red);}
+  .note-del{ font-size:11px; background:none; border:none; color:rgba(43,33,24,0.4); cursor:pointer; padding:2px 4px; }
+  .note-del:hover{color:var(--pin-red);}
+  .note-del[hidden]{display:none;}
+  button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #fff;outline-offset:3px;}
+  @media(max-width:520px){body{padding:8px}.wall-root{border-width:8px}.header-tape h1{font-size:42px;padding:6px 22px}.board{padding:10px 12px 36px;gap:22px 14px}.note{width:min(170px,42vw)}}
+  .empty-invite{ width:100%; text-align:center; font-family:'Caveat',cursive; font-size:24px; color:#f1e4c8; opacity:.75; padding:30px 10px; }
+  @media (prefers-reduced-motion: reduce){ .note{animation:none;} }
+</style>
+</head>
+<body>
+
+<div class="wall-root">
+  <div class="header-tape">
+    <h1>Mur de Messages</h1>
+    <p>Un nouveau mur chaque jour. Les souvenirs restent consultables.</p>
+  </div>
+
+  <section class="wall-controls" aria-label="Identité et archives du mur">
+    <div class="wall-identity">Ton pseudo <strong id="currentPseudo">Création…</strong></div>
+    <label class="wall-archive" for="wallDate">Mur du jour <input id="wallDate" type="date"></label>
+  </section>
+
+  <div class="compose-wrap">
+    <div class="compose-note">
+      <p class="compose-as">Tu publies sous <strong id="composePseudo">…</strong></p>
+      <label class="sr-only" for="composeInput">Ton message</label>
+      <textarea id="composeInput" maxlength="220" placeholder="Ton message ici..."></textarea>
+      <div class="compose-footer">
+        <span class="char-count" id="charCount">0 / 220</span>
+        <button class="pin-btn" id="pinBtn">Épingler au mur</button>
+      </div>
+      <div class="error-msg" id="errorMsg" role="alert"></div>
+    </div>
+  </div>
+  <p class="archive-notice" id="archiveNotice" hidden>Tu consultes une archive. Les nouveaux messages seront publiés sur le mur du jour.</p>
+
+  <div class="board" id="board">
+    <div class="status-msg" id="statusMsg" role="status" aria-live="polite">Chargement du mur…</div>
+  </div>
+  <button class="load-older" id="loadOlder" type="button" hidden>Charger les messages précédents</button>
+</div>
+
+<script src="/app.js" defer></script>
+</body>
+</html>
