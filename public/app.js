@@ -77,9 +77,10 @@
   function rotationFor(id){ return (hashStr(id+'r')%13)-6; }
   function escapeHtml(str){ const d=document.createElement('div'); d.textContent=str; return d.innerHTML; }
 
-  async function fetchMessages(cursor){
+  async function fetchMessages(cursor, after){
     const params = new URLSearchParams({ date:wallDate.value, limit:'30' });
     if(cursor) params.set('cursor', cursor);
+    if(after) params.set('after', after);
     const res = await fetch(`/api/messages?${params}`, { headers:requestHeaders() });
     if(!res.ok) throw new Error(await responseError(res));
     return res.json();
@@ -148,17 +149,24 @@
     messages.forEach((message) => board.appendChild(renderNote(message)));
   }
 
-  async function loadAndRender({append=false, quiet=false}={}){
+  async function loadAndRender({append=false, quiet=false, incremental=false}={}){
     if(loading || !wallDate.value) return;
     loading = true;
     loadOlderButton.disabled = true;
     try{
-      const page = await fetchMessages(append ? nextCursor : null);
+      let after = null;
+      if(incremental && messagesById.size){
+        const newest = [...messagesById.values()].reduce((latest, message) =>
+          !latest || message.ts > latest.ts || (message.ts === latest.ts && message.id.localeCompare(latest.id) > 0) ? message : latest, null);
+        after = btoa(unescape(encodeURIComponent(JSON.stringify([newest.ts, newest.id])))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+      }
+      const page = await fetchMessages(append ? nextCursor : null, after);
       for(const message of page.messages) messagesById.set(message.id, message);
       if(append || messagesById.size <= page.messages.length) nextCursor = page.nextCursor;
-      renderBoard();
+      if(!incremental || append || page.messages.length) renderBoard();
       board.setAttribute('aria-busy', 'false');
       loadOlderButton.hidden = !nextCursor;
+      if(incremental && page.hasMore) window.setTimeout(() => loadAndRender({quiet:true, incremental:true}), 0);
     }catch(error){
       board.setAttribute('aria-busy', 'false');
       if(!messagesById.size){
@@ -195,12 +203,16 @@
     pinBtn.disabled = true;
     pinBtn.textContent = 'Épinglage…';
     try{
-      await postMessage(text);
+      const message = await postMessage(text);
       input.value = '';
       charCount.textContent = '0 / 220';
+      messagesById.set(message.id, message);
+      renderBoard();
       await updateToday();
-      if(wallDate.value !== today) wallDate.value = today;
-      await resetAndLoad();
+      if(wallDate.value !== today){
+        wallDate.value = today;
+        await resetAndLoad();
+      }
     }catch(error){ errorMsg.textContent = error.message || 'Une erreur est survenue.'; }
     finally{ pinBtn.textContent = 'Épingler au mur'; updateArchiveMode(); }
   });
@@ -218,6 +230,11 @@
     }
   }
   initialize();
-  window.setInterval(() => loadAndRender({quiet:true}), 20000);
+  window.setInterval(() => {
+    if(document.visibilityState === 'visible' && wallDate.value === today) loadAndRender({quiet:true, incremental:true});
+  }, 2000);
+  document.addEventListener('visibilitychange', () => {
+    if(document.visibilityState === 'visible' && wallDate.value === today) loadAndRender({quiet:true, incremental:true});
+  });
   window.setInterval(() => updateToday().catch(() => {}), 60000);
 })();

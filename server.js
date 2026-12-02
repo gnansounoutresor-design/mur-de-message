@@ -323,6 +323,34 @@ app.get('/api/messages', route(async (req, res) => {
     }
   }
 
+  let after = { ts: null, id: null };
+  if (req.query.after) {
+    try {
+      const decoded = JSON.parse(Buffer.from(String(req.query.after), 'base64url').toString('utf8'));
+      if (!Array.isArray(decoded) || !Number.isSafeInteger(decoded[0]) || typeof decoded[1] !== 'string') throw new Error();
+      after = { ts: decoded[0], id: decoded[1] };
+    } catch {
+      return res.status(400).json({ error: 'Curseur de mise à jour invalide.' });
+    }
+  }
+
+  if (after.ts !== null) {
+    const result = await db.execute({
+      sql: `SELECT m.id, m.author, m.text, m.likes, m.ts,
+          (m.visitor_hash = ?1) AS isOwner,
+          EXISTS (SELECT 1 FROM likes l WHERE l.message_id = m.id AND l.visitor_hash = ?1) AS likedByYou
+        FROM messages m
+        WHERE m.wall_date = ?2 AND m.deleted_at IS NULL
+          AND (m.ts > ?3 OR (m.ts = ?3 AND m.id > ?4))
+        ORDER BY m.ts ASC, m.id ASC
+        LIMIT ?5`,
+      args: [visitor.token_hash, wallDate, after.ts, after.id, 50],
+    });
+    const messages = result.rows.map(publicMessage);
+    res.set('Cache-Control', 'no-store').json({ date: wallDate, timeZone: wallTimeZone, messages, hasMore: messages.length === 50 });
+    return;
+  }
+
   const result = await db.execute({
     sql: `SELECT m.id, m.author, m.text, m.likes, m.ts,
         (m.visitor_hash = ?1) AS isOwner,
