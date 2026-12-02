@@ -15,6 +15,7 @@ const messageLimit = 220;
 const pageSize = 30;
 const windowMs = 60_000;
 const limits = new Map();
+const adminLoginLimits = new Map();
 const dateFormatter = new Intl.DateTimeFormat('en-CA', {
   timeZone: wallTimeZone,
   year: 'numeric',
@@ -56,7 +57,8 @@ async function initializeDatabase() {
       ts INTEGER NOT NULL,
       owner_hash TEXT,
       visitor_hash TEXT REFERENCES visitors(token_hash),
-      wall_date TEXT NOT NULL DEFAULT '${wallDateAt(Date.now())}'
+      wall_date TEXT NOT NULL DEFAULT '${wallDateAt(Date.now())}',
+      deleted_at INTEGER
     )`,
     `CREATE TABLE IF NOT EXISTS likes (
       message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
@@ -81,6 +83,9 @@ async function initializeDatabase() {
       })), 'write');
     }
   }
+  if (!names.includes('deleted_at')) {
+    await db.execute('ALTER TABLE messages ADD COLUMN deleted_at INTEGER');
+  }
   await db.batch([
     'CREATE INDEX IF NOT EXISTS messages_wall_date_idx ON messages(wall_date, ts DESC, id DESC)',
     'CREATE INDEX IF NOT EXISTS likes_visitor_idx ON likes(visitor_hash, message_id)',
@@ -96,6 +101,7 @@ app.use((req, res, next) => {
     'Referrer-Policy': 'no-referrer',
     'Cross-Origin-Resource-Policy': 'same-origin',
     'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+    'X-Frame-Options': 'DENY',
   });
   next();
 });
@@ -126,10 +132,79 @@ app.use(express.static(publicDirectory, { etag: true, maxAge: '1h' }));
 const digest = (value) => crypto.createHash('sha256').update(value).digest('hex');
 const makeId = () => crypto.randomUUID();
 const isToken = (value) => typeof value === 'string' && /^[\w-]{20,100}$/.test(value);
-const publicMessage = ({ id, author, text, likes, ts, isOwner, likedByYou }) => ({
-  id, author, text, likes, ts, isOwner: Boolean(isOwner), likedByYou: Boolean(likedByYou),
+const publicMessage = ({ id, author, text, likes, ts, likedByYou }) => ({
+  id, author, text, likes, ts, likedByYou: Boolean(likedByYou),
 });
 const route = (handler) => (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
+
+const adminPanelPath = /^[a-z0-9-]{24,100}$/i.test(process.env.ADMIN_PANEL_PATH || '')
+  ? `/${process.env.ADMIN_PANEL_PATH}`
+  : null;
+const adminPassword = process.env.ADMIN_PASSWORD || '';
+const adminSessionSecret = process.env.ADMIN_SESSION_SECRET || '';
+const adminEnabled = Boolean(adminPanelPath && adminPassword.length >= 24 && adminSessionSecret.length >= 32);
+const adminCookieName = 'mur_admin_session';
+const adminSessionDurationMs = 12 * 60 * 60 * 1000;
+
+function safeEqualText(left, right) {
+  const a = Buffer.from(String(left));
+  const b = Buffer.from(String(right));
+  return a.length === b.length && a.length > 0 && crypto.timingSafeEqual(a, b);
+}
+
+function signAdminExpiry(expiry) {
+  return crypto.createHmac('sha256', adminSessionSecret).update(String(expiry)).digest('base64url');
+}
+
+function readAdminCookie(req) {
+  const raw = req.headers.cookie || '';
+  const cookie = raw.split(';').map((part) => part.trim()).find((part) => part.startsWith(`${adminCookieName}=`));
+  return cookie ? cookie.slice(adminCookieName.length + 1) : '';
+}
+
+function hasAdminSession(req) {
+  if (!adminEnabled) return false;
+  const [expiryText, signature, ...extra] = readAdminCookie(req).split('.');
+  const expiry = Number(expiryText);
+  if (extra.length || !Number.isSafeInteger(expiry) || expiry <= Date.now() || typeof signature !== 'string') return false;
+  return safeEqualText(signature, signAdminExpiry(expiry));
+}
+
+function sameOriginRequest(req) {
+  const origin = req.get('Origin');
+  if (!origin) return false;
+  try {
+    const parsed = new URL(origin);
+    return parsed.host === req.get('host') && (parsed.protocol === 'https:' || parsed.protocol === 'http:');
+  } catch {
+    return false;
+  }
+}
+
+function adminCookie(expiry) {
+  const secure = process.env.VERCEL ? '; Secure' : '';
+  return `${adminCookieName}=${expiry}.${signAdminExpiry(expiry)}; HttpOnly; SameSite=Strict; Path=${adminPanelPath}; Max-Age=${Math.floor(adminSessionDurationMs / 1000)}${secure}`;
+}
+
+function adminDocument(apiBase) {
+  return `<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>Accès privé</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#221a13;color:#fbf6ea;font:16px system-ui,sans-serif;padding:24px}.wrap{max-width:900px;margin:0 auto}.card{background:#fbf6ea;color:#2b2118;border-radius:12px;padding:22px;margin:18px 0;box-shadow:0 8px 28px #0004}h1,h2{margin-top:0}input,textarea,button{font:inherit}input[type=password],input[type=date]{padding:10px;border:1px solid #b8a88c;border-radius:8px}textarea{display:block;width:100%;min-height:86px;padding:10px;border:1px solid #c8b99e;border-radius:8px;color:#2b2118;background:#fffdf7;resize:vertical}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.row button,button{border:0;border-radius:8px;padding:9px 14px;background:#6b4a31;color:#fff;cursor:pointer}.row button.danger{background:#a62f3a}.row button:disabled{opacity:.5;cursor:wait}.meta{color:#655849;font-size:13px}.deleted{opacity:.68;border-left:4px solid #a62f3a}.status{min-height:1.5em;color:#a62f3a}.empty{color:#655849}
+</style></head><body><main class="wrap"><h1>Accès privé</h1><p class="status" id="status" role="status"></p><form id="login"><label>Code d’accès <input name="password" type="password" autocomplete="current-password" required></label> <button>Entrer</button></form><section id="panel" hidden><div class="row"><label>Date du mur <input type="date" id="date"></label><button type="button" id="refresh">Actualiser</button><button type="button" id="logout">Fermer la session</button></div><div id="messages" aria-live="polite"></div></section></main>
+<script>
+const API=${JSON.stringify(apiBase)}, status=document.getElementById('status'), login=document.getElementById('login'), panel=document.getElementById('panel'), list=document.getElementById('messages'), dateInput=document.getElementById('date');
+const escapeText=value=>String(value).replace(/[&<>"']/g, char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+async function request(path,options={}){const response=await fetch(API+path,{credentials:'same-origin',...options,headers:{...(options.headers||{}),...(options.body?{'Content-Type':'application/json'}:{})}});if(!response.ok){let message='Erreur '+response.status;try{message=(await response.json()).error||message}catch{}throw new Error(message)}return response.status===204?null:response.json()}
+function showCard(message){const card=document.createElement('article');card.className='card'+(message.deleted_at?' deleted':'');card.innerHTML='<p class="meta">'+escapeText(message.author)+' · '+escapeText(new Date(message.ts).toLocaleString('fr-FR'))+' · '+escapeText(message.wall_date)+(message.deleted_at?' · retiré':'')+'</p><textarea maxlength="220" aria-label="Texte du message">'+escapeText(message.text)+'</textarea><div class="row"><button type="button" data-action="save">Enregistrer</button><button type="button" class="danger" data-action="delete">'+(message.deleted_at?'Restaurer':'Retirer du mur')+'</button></div>';
+card.querySelector('[data-action="save"]').addEventListener('click',async event=>{const button=event.currentTarget;button.disabled=true;try{await request('/messages/'+encodeURIComponent(message.id),{method:'PATCH',body:JSON.stringify({text:card.querySelector('textarea').value})});status.textContent='Message modifié.'}catch(error){status.textContent=error.message}finally{button.disabled=false}});
+card.querySelector('[data-action="delete"]').addEventListener('click',async event=>{const restore=Boolean(message.deleted_at),action=restore?'restaurer':'retirer du mur';if(!restore&&!window.confirm('Retirer ce message du mur ?'))return;const button=event.currentTarget;button.disabled=true;try{await request('/messages/'+encodeURIComponent(message.id),{method:restore?'POST':'DELETE'});status.textContent=restore?'Message restauré.':'Message retiré du mur.';await loadMessages()}catch(error){status.textContent=error.message;button.disabled=false}});return card}
+async function loadMessages(){status.textContent='Chargement…';list.replaceChildren();try{const data=await request('/messages?date='+encodeURIComponent(dateInput.value));if(!data.messages.length){list.innerHTML='<p class="card empty">Aucun message pour ce jour.</p>'}else data.messages.forEach(message=>list.appendChild(showCard(message)));status.textContent=''}catch(error){status.textContent=error.message}}
+async function checkSession(){try{const data=await request('/session');if(data.authenticated){login.hidden=true;panel.hidden=false;dateInput.value=data.today;dateInput.max=data.today;await loadMessages()}}catch{}}
+login.addEventListener('submit',async event=>{event.preventDefault();status.textContent='';try{await request('/login',{method:'POST',body:JSON.stringify({password:new FormData(login).get('password')})});login.reset();await checkSession()}catch(error){status.textContent=error.message;login.reset()}});
+document.getElementById('refresh').addEventListener('click',loadMessages);document.getElementById('logout').addEventListener('click',async()=>{try{await request('/logout',{method:'POST'})}finally{panel.hidden=true;login.hidden=false;status.textContent='Session fermée.'}});dateInput.addEventListener('change',loadMessages);checkSession();
+</script></body></html>`;
+}
 
 async function findVisitor(tokenHash, client = db) {
   const result = await client.execute({ sql: 'SELECT token_hash, pseudonym FROM visitors WHERE token_hash = ?', args: [tokenHash] });
@@ -226,7 +301,7 @@ app.get('/api/messages', route(async (req, res) => {
         (m.visitor_hash = ?1) AS isOwner,
         EXISTS (SELECT 1 FROM likes l WHERE l.message_id = m.id AND l.visitor_hash = ?1) AS likedByYou
       FROM messages m
-      WHERE m.wall_date = ?2
+      WHERE m.wall_date = ?2 AND m.deleted_at IS NULL
         AND (?3 IS NULL OR m.ts < ?3 OR (m.ts = ?3 AND m.id < ?4))
       ORDER BY m.ts DESC, m.id DESC
       LIMIT ?5`,
@@ -288,18 +363,106 @@ app.post('/api/messages/:id/like', route(async (req, res) => {
   }
 }));
 
-app.delete('/api/messages/:id', route(async (req, res) => {
-  const visitor = await getVisitor(req, res);
-  if (!visitor) return;
-  const result = await db.execute({
-    sql: 'DELETE FROM messages WHERE id = ? AND visitor_hash = ?',
-    args: [req.params.id, visitor.token_hash],
+function rejectAdminRequest(req, res) {
+  if (!adminEnabled || !hasAdminSession(req)) {
+    res.status(404).json({ error: 'Route introuvable.' });
+    return true;
+  }
+  return false;
+}
+
+function adminLoginRateLimited(req) {
+  const now = Date.now();
+  const key = req.ip || req.socket.remoteAddress || 'unknown';
+  let entry = adminLoginLimits.get(key);
+  if (!entry || entry.expiresAt <= now) entry = { count: 0, expiresAt: now + windowMs };
+  entry.count += 1;
+  adminLoginLimits.set(key, entry);
+  if (adminLoginLimits.size > 10_000) {
+    for (const [ip, value] of adminLoginLimits) if (value.expiresAt <= now) adminLoginLimits.delete(ip);
+  }
+  return entry.count > 5;
+}
+
+if (adminEnabled) {
+  const adminApiPath = `${adminPanelPath}/api`;
+  app.get(adminPanelPath, (req, res) => {
+    res.set({ 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' })
+      .type('html').send(adminDocument(adminApiPath));
   });
-  if (result.rowsAffected > 0) return res.status(204).end();
-  const existing = await db.execute({ sql: 'SELECT id FROM messages WHERE id = ?', args: [req.params.id] });
-  if (!existing.rows[0]) return res.status(404).json({ error: 'Message introuvable.' });
-  res.status(403).json({ error: 'Ce message ne t’appartient pas.' });
-}));
+
+  app.post(`${adminApiPath}/login`, route(async (req, res) => {
+    if (!sameOriginRequest(req)) return res.status(403).json({ error: 'Requête refusée.' });
+    if (adminLoginRateLimited(req)) return res.status(429).json({ error: 'Trop de tentatives. Réessaie dans une minute.' });
+    if (typeof req.body?.password !== 'string' || !safeEqualText(req.body.password, adminPassword)) {
+      return res.status(401).json({ error: 'Code incorrect.' });
+    }
+    const expiry = Date.now() + adminSessionDurationMs;
+    res.set({ 'Cache-Control': 'no-store', 'Set-Cookie': adminCookie(expiry) }).json({ authenticated: true });
+  }));
+
+  app.get(`${adminApiPath}/session`, route(async (req, res) => {
+    if (rejectAdminRequest(req, res)) return;
+    res.set('Cache-Control', 'no-store').json({ authenticated: true, today: wallDateAt(Date.now()) });
+  }));
+
+  app.post(`${adminApiPath}/logout`, (req, res) => {
+    if (!sameOriginRequest(req)) return res.status(403).json({ error: 'Requête refusée.' });
+    const secure = process.env.VERCEL ? '; Secure' : '';
+    res.set({
+      'Cache-Control': 'no-store',
+      'Set-Cookie': `${adminCookieName}=; HttpOnly; SameSite=Strict; Path=${adminPanelPath}; Max-Age=0${secure}`,
+    }).status(204).end();
+  });
+
+  app.get(`${adminApiPath}/messages`, route(async (req, res) => {
+    if (rejectAdminRequest(req, res)) return;
+    await databaseReady;
+    const today = wallDateAt(Date.now());
+    const wallDate = req.query.date || today;
+    if (!isCalendarDate(wallDate) || wallDate > today) return res.status(400).json({ error: 'Date de mur invalide.' });
+    const result = await db.execute({
+      sql: 'SELECT id, author, text, likes, ts, wall_date, deleted_at FROM messages WHERE wall_date = ? ORDER BY ts DESC, id DESC LIMIT 250',
+      args: [wallDate],
+    });
+    res.set('Cache-Control', 'no-store').json({ messages: result.rows });
+  }));
+
+  app.patch(`${adminApiPath}/messages/:id`, route(async (req, res) => {
+    if (rejectAdminRequest(req, res)) return;
+    if (!sameOriginRequest(req)) return res.status(403).json({ error: 'Requête refusée.' });
+    const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    if (!text || text.length > messageLimit) return res.status(400).json({ error: `Le message doit contenir de 1 à ${messageLimit} caractères.` });
+    await databaseReady;
+    const result = await db.execute({ sql: 'UPDATE messages SET text = ? WHERE id = ?', args: [text, req.params.id] });
+    if (!result.rowsAffected) return res.status(404).json({ error: 'Message introuvable.' });
+    res.set('Cache-Control', 'no-store').json({ updated: true });
+  }));
+
+  app.delete(`${adminApiPath}/messages/:id`, route(async (req, res) => {
+    if (rejectAdminRequest(req, res)) return;
+    if (!sameOriginRequest(req)) return res.status(403).json({ error: 'Requête refusée.' });
+    await databaseReady;
+    const result = await db.execute({ sql: 'UPDATE messages SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL', args: [Date.now(), req.params.id] });
+    if (!result.rowsAffected) {
+      const existing = await db.execute({ sql: 'SELECT id FROM messages WHERE id = ?', args: [req.params.id] });
+      if (!existing.rows[0]) return res.status(404).json({ error: 'Message introuvable.' });
+    }
+    res.status(204).end();
+  }));
+
+  app.post(`${adminApiPath}/messages/:id`, route(async (req, res) => {
+    if (rejectAdminRequest(req, res)) return;
+    if (!sameOriginRequest(req)) return res.status(403).json({ error: 'Requête refusée.' });
+    await databaseReady;
+    const result = await db.execute({ sql: 'UPDATE messages SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL', args: [req.params.id] });
+    if (!result.rowsAffected) {
+      const existing = await db.execute({ sql: 'SELECT id FROM messages WHERE id = ?', args: [req.params.id] });
+      if (!existing.rows[0]) return res.status(404).json({ error: 'Message introuvable.' });
+    }
+    res.status(204).end();
+  }));
+}
 
 app.get('*', (req, res, next) => {
   if (req.path.startsWith('/api/')) return res.status(404).json({ error: 'Route API introuvable.' });

@@ -101,11 +101,6 @@
     return res.json();
   }
 
-  async function deleteMessage(id){
-    const res = await fetch(`/api/messages/${id}`, { method:'DELETE', headers:requestHeaders() });
-    if(!res.ok) throw new Error(await responseError(res));
-  }
-
   function renderNote(msg){
     const el = document.createElement('div');
     el.className = `note ${colorFor(msg.id)}`;
@@ -120,7 +115,6 @@
         </button>
         <div class="note-actions">
           <span class="note-time">${formatTime(msg.ts)}</span>
-          <button class="note-del" title="Retirer ton message" aria-label="Retirer ton message" ${msg.isOwner ? '' : 'hidden'}>&times;</button>
         </div>
       </div>
     `;
@@ -138,15 +132,6 @@
       }catch(error){ errorMsg.textContent = error.message; button.disabled = false; }
     });
 
-    el.querySelector('.note-del').addEventListener('click', async (event) => {
-      const button = event.currentTarget;
-      button.disabled = true;
-      try{
-        await deleteMessage(msg.id);
-        messagesById.delete(msg.id);
-        await loadAndRender();
-      }catch(error){ errorMsg.textContent = error.message; button.disabled = false; }
-    });
     return el;
   }
 
