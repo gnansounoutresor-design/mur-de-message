@@ -1,8 +1,9 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const express = require('express');
-const Database = require('better-sqlite3');
+const { createClient } = require('@libsql/client');
 
 const app = express();
 app.set('trust proxy', process.env.TRUST_PROXY === '1' ? 1 : false);
@@ -32,53 +33,61 @@ function isCalendarDate(value) {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-fs.mkdirSync(path.dirname(databasePath), { recursive: true });
-const db = new Database(databasePath);
-db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
-db.exec(`
-  CREATE TABLE IF NOT EXISTS visitors (
-    token_hash TEXT PRIMARY KEY,
-    pseudonym TEXT NOT NULL COLLATE NOCASE UNIQUE,
-    created_at INTEGER NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS messages (
-    id TEXT PRIMARY KEY,
-    author TEXT NOT NULL,
-    text TEXT NOT NULL,
-    likes INTEGER NOT NULL DEFAULT 0 CHECK (likes >= 0),
-    ts INTEGER NOT NULL,
-    owner_hash TEXT,
-    visitor_hash TEXT REFERENCES visitors(token_hash),
-    wall_date TEXT NOT NULL DEFAULT '${wallDateAt(Date.now())}'
-  );
-  CREATE TABLE IF NOT EXISTS likes (
-    message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
-    visitor_hash TEXT NOT NULL,
-    ts INTEGER NOT NULL,
-    PRIMARY KEY (message_id, visitor_hash)
-  );
-`);
+const remoteDatabaseUrl = process.env.TURSO_DATABASE_URL;
+if (process.env.VERCEL && (!remoteDatabaseUrl || !process.env.TURSO_AUTH_TOKEN)) {
+  throw new Error('Configure TURSO_DATABASE_URL et TURSO_AUTH_TOKEN dans les variables du projet Vercel.');
+}
+if (!remoteDatabaseUrl) fs.mkdirSync(path.dirname(databasePath), { recursive: true });
+const db = createClient({
+  url: remoteDatabaseUrl || pathToFileURL(databasePath).href,
+  ...(process.env.TURSO_AUTH_TOKEN ? { authToken: process.env.TURSO_AUTH_TOKEN } : {}),
+  intMode: 'number',
+});
 
-// Migrate the earlier SQLite schema without dropping messages or likes.
-let messageColumns = db.prepare('PRAGMA table_info(messages)').all().map((column) => column.name);
-if (!messageColumns.includes('visitor_hash')) {
-  db.exec('ALTER TABLE messages ADD COLUMN visitor_hash TEXT REFERENCES visitors(token_hash)');
-}
-if (!messageColumns.includes('wall_date')) {
-  db.exec('ALTER TABLE messages ADD COLUMN wall_date TEXT');
-  const updateWallDate = db.prepare('UPDATE messages SET wall_date = ? WHERE id = ?');
-  const migrateDates = db.transaction(() => {
-    for (const row of db.prepare('SELECT id, ts FROM messages WHERE wall_date IS NULL').iterate()) {
-      updateWallDate.run(wallDateAt(row.ts), row.id);
+async function initializeDatabase() {
+  await db.batch([
+    'CREATE TABLE IF NOT EXISTS visitors (token_hash TEXT PRIMARY KEY, pseudonym TEXT NOT NULL, created_at INTEGER NOT NULL)',
+    `CREATE UNIQUE INDEX IF NOT EXISTS visitors_pseudonym_idx ON visitors(pseudonym COLLATE NOCASE)`,
+    `CREATE TABLE IF NOT EXISTS messages (
+      id TEXT PRIMARY KEY,
+      author TEXT NOT NULL,
+      text TEXT NOT NULL,
+      likes INTEGER NOT NULL DEFAULT 0 CHECK (likes >= 0),
+      ts INTEGER NOT NULL,
+      owner_hash TEXT,
+      visitor_hash TEXT REFERENCES visitors(token_hash),
+      wall_date TEXT NOT NULL DEFAULT '${wallDateAt(Date.now())}'
+    )`,
+    `CREATE TABLE IF NOT EXISTS likes (
+      message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+      visitor_hash TEXT NOT NULL,
+      ts INTEGER NOT NULL,
+      PRIMARY KEY (message_id, visitor_hash)
+    )`,
+  ], 'write');
+
+  const columns = await db.execute('PRAGMA table_info(messages)');
+  const names = columns.rows.map((column) => column.name);
+  if (!names.includes('visitor_hash')) {
+    await db.execute('ALTER TABLE messages ADD COLUMN visitor_hash TEXT REFERENCES visitors(token_hash)');
+  }
+  if (!names.includes('wall_date')) {
+    await db.execute('ALTER TABLE messages ADD COLUMN wall_date TEXT');
+    const legacyMessages = await db.execute('SELECT id, ts FROM messages WHERE wall_date IS NULL');
+    if (legacyMessages.rows.length) {
+      await db.batch(legacyMessages.rows.map((row) => ({
+        sql: 'UPDATE messages SET wall_date = ? WHERE id = ?',
+        args: [wallDateAt(Number(row.ts)), row.id],
+      })), 'write');
     }
-  });
-  migrateDates();
+  }
+  await db.batch([
+    'CREATE INDEX IF NOT EXISTS messages_wall_date_idx ON messages(wall_date, ts DESC, id DESC)',
+    'CREATE INDEX IF NOT EXISTS likes_visitor_idx ON likes(visitor_hash, message_id)',
+  ], 'write');
 }
-db.exec(`
-  CREATE INDEX IF NOT EXISTS messages_wall_date_idx ON messages(wall_date, ts DESC, id DESC);
-  CREATE INDEX IF NOT EXISTS likes_visitor_idx ON likes(visitor_hash, message_id);
-`);
+
+const databaseReady = initializeDatabase();
 
 app.disable('x-powered-by');
 app.use((req, res, next) => {
@@ -91,34 +100,28 @@ app.use((req, res, next) => {
   next();
 });
 app.use(express.json({ limit: '8kb', strict: true }));
-app.use('/api', (req, res, next) => {
-  if (req.method === 'GET') return next();
-  const now = Date.now();
-  const key = req.ip || req.socket.remoteAddress || 'unknown';
-  let entry = limits.get(key);
-  if (!entry || entry.expiresAt <= now) entry = { count: 0, expiresAt: now + windowMs };
-  entry.count += 1;
-  limits.set(key, entry);
-  if (limits.size > 10_000) {
-    for (const [ip, value] of limits) if (value.expiresAt <= now) limits.delete(ip);
+app.use('/api', async (req, res, next) => {
+  try {
+    await databaseReady;
+    if (req.method === 'GET') return next();
+    const now = Date.now();
+    const key = req.ip || req.socket.remoteAddress || 'unknown';
+    let entry = limits.get(key);
+    if (!entry || entry.expiresAt <= now) entry = { count: 0, expiresAt: now + windowMs };
+    entry.count += 1;
+    limits.set(key, entry);
+    if (limits.size > 10_000) {
+      for (const [ip, value] of limits) if (value.expiresAt <= now) limits.delete(ip);
+    }
+    if (entry.count > 90) return res.status(429).json({ error: 'Trop de requêtes. Réessaie dans une minute.' });
+    next();
+  } catch (error) {
+    next(error);
   }
-  if (entry.count > 90) return res.status(429).json({ error: 'Trop de requêtes. Réessaie dans une minute.' });
-  next();
 });
 
 const publicDirectory = path.join(__dirname, 'public');
 app.use(express.static(publicDirectory, { etag: true, maxAge: '1h' }));
-
-const insertVisitor = db.prepare('INSERT INTO visitors (token_hash, pseudonym, created_at) VALUES (?, ?, ?)');
-const findVisitor = db.prepare('SELECT token_hash, pseudonym FROM visitors WHERE token_hash = ?');
-const insertMessage = db.prepare(`
-  INSERT INTO messages (id, author, text, likes, ts, visitor_hash, wall_date)
-  VALUES (@id, @author, @text, 0, @ts, @visitorHash, @wallDate)
-`);
-const findMessage = db.prepare('SELECT id, visitor_hash FROM messages WHERE id = ?');
-const getLike = db.prepare('SELECT 1 FROM likes WHERE message_id = ? AND visitor_hash = ?');
-const addLike = db.prepare('INSERT INTO likes (message_id, visitor_hash, ts) VALUES (?, ?, ?)');
-const incrementLikes = db.prepare('UPDATE messages SET likes = likes + 1 WHERE id = ?');
 
 const digest = (value) => crypto.createHash('sha256').update(value).digest('hex');
 const makeId = () => crypto.randomUUID();
@@ -126,20 +129,20 @@ const isToken = (value) => typeof value === 'string' && /^[\w-]{20,100}$/.test(v
 const publicMessage = ({ id, author, text, likes, ts, isOwner, likedByYou }) => ({
   id, author, text, likes, ts, isOwner: Boolean(isOwner), likedByYou: Boolean(likedByYou),
 });
+const route = (handler) => (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
 
-function pseudonymCandidate() {
-  const names = ['Renard', 'Colibri', 'Panda', 'Lynx', 'Héron', 'Koala', 'Loutre', 'Écureuil'];
-  const name = names[crypto.randomInt(names.length)];
-  return `${name}-${crypto.randomBytes(4).toString('hex').slice(0, 6).toUpperCase()}`;
+async function findVisitor(tokenHash, client = db) {
+  const result = await client.execute({ sql: 'SELECT token_hash, pseudonym FROM visitors WHERE token_hash = ?', args: [tokenHash] });
+  return result.rows[0] || null;
 }
 
-function getVisitor(req, res) {
+async function getVisitor(req, res) {
   const token = req.get('X-Visitor-Token');
   if (!isToken(token)) {
     res.status(401).json({ error: 'Identifiant de visiteur manquant. Recharge la page pour en créer un.' });
     return null;
   }
-  const visitor = findVisitor.get(digest(token));
+  const visitor = await findVisitor(digest(token));
   if (!visitor) {
     res.status(401).json({ error: 'Visiteur inconnu. Recharge la page pour créer un nouveau pseudo.' });
     return null;
@@ -147,37 +150,58 @@ function getVisitor(req, res) {
   return visitor;
 }
 
-app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
+function pseudonymCandidate() {
+  const names = ['Renard', 'Colibri', 'Panda', 'Lynx', 'Héron', 'Koala', 'Loutre', 'Écureuil'];
+  const name = names[crypto.randomInt(names.length)];
+  return `${name}-${crypto.randomBytes(4).toString('hex').slice(0, 6).toUpperCase()}`;
+}
 
-app.post('/api/session', (req, res) => {
+app.get('/api/health', route(async (req, res) => {
+  await databaseReady;
+  await db.execute('SELECT 1');
+  res.json({ status: 'ok' });
+}));
+
+app.post('/api/session', route(async (req, res) => {
   const token = req.get('X-Visitor-Token');
   if (!isToken(token)) return res.status(400).json({ error: 'Identifiant de visiteur invalide.' });
   const tokenHash = digest(token);
-  let visitor = findVisitor.get(tokenHash);
+  let visitor = await findVisitor(tokenHash);
   if (!visitor) {
-    const createVisitor = db.transaction(() => {
-      for (let attempt = 0; attempt < 5; attempt += 1) {
-        const pseudonym = pseudonymCandidate();
-        try {
-          insertVisitor.run(tokenHash, pseudonym, Date.now());
-          return { token_hash: tokenHash, pseudonym };
-        } catch (error) {
-          if (error.code !== 'SQLITE_CONSTRAINT_UNIQUE') throw error;
+    const transaction = await db.transaction('write');
+    try {
+      visitor = await findVisitor(tokenHash, transaction);
+      if (!visitor) {
+        for (let attempt = 0; attempt < 8; attempt += 1) {
+          const pseudonym = pseudonymCandidate();
+          try {
+            await transaction.execute({
+              sql: 'INSERT INTO visitors (token_hash, pseudonym, created_at) VALUES (?, ?, ?)',
+              args: [tokenHash, pseudonym, Date.now()],
+            });
+            visitor = { token_hash: tokenHash, pseudonym };
+            break;
+          } catch (error) {
+            if (!String(error.code || error.message).toUpperCase().includes('UNIQUE')) throw error;
+          }
         }
       }
-      throw new Error('Impossible de générer un pseudo disponible. Réessaie.');
-    });
-    visitor = createVisitor();
+      if (!visitor) throw new Error('Impossible de générer un pseudo disponible. Réessaie.');
+      await transaction.commit();
+    } catch (error) {
+      await transaction.rollback();
+      throw error;
+    }
   }
   res.set('Cache-Control', 'no-store').json({ pseudonym: visitor.pseudonym });
-});
+}));
 
 app.get('/api/walls', (req, res) => {
   res.set('Cache-Control', 'no-store').json({ today: wallDateAt(Date.now()), timeZone: wallTimeZone });
 });
 
-app.get('/api/messages', (req, res) => {
-  const visitor = getVisitor(req, res);
+app.get('/api/messages', route(async (req, res) => {
+  const visitor = await getVisitor(req, res);
   if (!visitor) return;
   const today = wallDateAt(Date.now());
   const wallDate = req.query.date || today;
@@ -197,31 +221,27 @@ app.get('/api/messages', (req, res) => {
     }
   }
 
-  const rows = db.prepare(`
-    SELECT m.id, m.author, m.text, m.likes, m.ts,
-      (m.visitor_hash = @visitorHash) AS isOwner,
-      EXISTS (SELECT 1 FROM likes l WHERE l.message_id = m.id AND l.visitor_hash = @visitorHash) AS likedByYou
-    FROM messages m
-    WHERE m.wall_date = @wallDate
-      AND (@beforeTs IS NULL OR m.ts < @beforeTs OR (m.ts = @beforeTs AND m.id < @beforeId))
-    ORDER BY m.ts DESC, m.id DESC
-    LIMIT @limit
-  `).all({
-    wallDate,
-    visitorHash: visitor.token_hash,
-    beforeTs: before.ts,
-    beforeId: before.id,
-    limit,
+  const result = await db.execute({
+    sql: `SELECT m.id, m.author, m.text, m.likes, m.ts,
+        (m.visitor_hash = ?1) AS isOwner,
+        EXISTS (SELECT 1 FROM likes l WHERE l.message_id = m.id AND l.visitor_hash = ?1) AS likedByYou
+      FROM messages m
+      WHERE m.wall_date = ?2
+        AND (?3 IS NULL OR m.ts < ?3 OR (m.ts = ?3 AND m.id < ?4))
+      ORDER BY m.ts DESC, m.id DESC
+      LIMIT ?5`,
+    args: [visitor.token_hash, wallDate, before.ts, before.id, limit],
   });
-  const last = rows.at(-1);
-  const nextCursor = rows.length === limit
+  const messages = result.rows.map(publicMessage);
+  const last = messages.at(-1);
+  const nextCursor = messages.length === limit
     ? Buffer.from(JSON.stringify([last.ts, last.id])).toString('base64url')
     : null;
-  res.set('Cache-Control', 'no-store').json({ date: wallDate, timeZone: wallTimeZone, messages: rows.map(publicMessage), nextCursor });
-});
+  res.set('Cache-Control', 'no-store').json({ date: wallDate, timeZone: wallTimeZone, messages, nextCursor });
+}));
 
-app.post('/api/messages', (req, res) => {
-  const visitor = getVisitor(req, res);
+app.post('/api/messages', route(async (req, res) => {
+  const visitor = await getVisitor(req, res);
   if (!visitor) return;
   const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
   if (!text) return res.status(400).json({ error: 'Écris un message avant de l’épingler.' });
@@ -231,36 +251,55 @@ app.post('/api/messages', (req, res) => {
     id: makeId(), author: visitor.pseudonym, text, ts: timestamp,
     visitorHash: visitor.token_hash, wallDate: wallDateAt(timestamp),
   };
-  insertMessage.run(message);
+  await db.execute({
+    sql: 'INSERT INTO messages (id, author, text, likes, ts, visitor_hash, wall_date) VALUES (?, ?, ?, 0, ?, ?, ?)',
+    args: [message.id, message.author, message.text, message.ts, message.visitorHash, message.wallDate],
+  });
   res.status(201).json(publicMessage({ ...message, likes: 0, isOwner: true, likedByYou: false }));
-});
+}));
 
-app.post('/api/messages/:id/like', (req, res) => {
-  const visitor = getVisitor(req, res);
+app.post('/api/messages/:id/like', route(async (req, res) => {
+  const visitor = await getVisitor(req, res);
   if (!visitor) return;
-  const result = db.transaction(() => {
-    const message = db.prepare('SELECT id, author, text, likes, ts FROM messages WHERE id = ?').get(req.params.id);
-    if (!message) return { error: 'Message introuvable.' };
-    if (!getLike.get(message.id, visitor.token_hash)) {
-      addLike.run(message.id, visitor.token_hash, Date.now());
-      incrementLikes.run(message.id);
-      message.likes += 1;
+  const transaction = await db.transaction('write');
+  try {
+    const found = await transaction.execute({
+      sql: 'SELECT id, author, text, likes, ts, visitor_hash FROM messages WHERE id = ?',
+      args: [req.params.id],
+    });
+    const row = found.rows[0];
+    if (!row) {
+      await transaction.rollback();
+      return res.status(404).json({ error: 'Message introuvable.' });
     }
-    return { message: publicMessage({ ...message, isOwner: findMessage.get(message.id).visitor_hash === visitor.token_hash, likedByYou: true }) };
-  })();
-  if (result.error) return res.status(404).json({ error: result.error });
-  res.json(result.message);
-});
+    const added = await transaction.execute({
+      sql: 'INSERT OR IGNORE INTO likes (message_id, visitor_hash, ts) VALUES (?, ?, ?)',
+      args: [row.id, visitor.token_hash, Date.now()],
+    });
+    if (added.rowsAffected > 0) {
+      await transaction.execute({ sql: 'UPDATE messages SET likes = likes + 1 WHERE id = ?', args: [row.id] });
+      row.likes = Number(row.likes) + 1;
+    }
+    await transaction.commit();
+    res.json(publicMessage({ ...row, isOwner: row.visitor_hash === visitor.token_hash, likedByYou: true }));
+  } catch (error) {
+    await transaction.rollback();
+    throw error;
+  }
+}));
 
-app.delete('/api/messages/:id', (req, res) => {
-  const visitor = getVisitor(req, res);
+app.delete('/api/messages/:id', route(async (req, res) => {
+  const visitor = await getVisitor(req, res);
   if (!visitor) return;
-  const message = findMessage.get(req.params.id);
-  if (!message) return res.status(404).json({ error: 'Message introuvable.' });
-  if (message.visitor_hash !== visitor.token_hash) return res.status(403).json({ error: 'Ce message ne t’appartient pas.' });
-  db.prepare('DELETE FROM messages WHERE id = ?').run(message.id);
-  res.status(204).end();
-});
+  const result = await db.execute({
+    sql: 'DELETE FROM messages WHERE id = ? AND visitor_hash = ?',
+    args: [req.params.id, visitor.token_hash],
+  });
+  if (result.rowsAffected > 0) return res.status(204).end();
+  const existing = await db.execute({ sql: 'SELECT id FROM messages WHERE id = ?', args: [req.params.id] });
+  if (!existing.rows[0]) return res.status(404).json({ error: 'Message introuvable.' });
+  res.status(403).json({ error: 'Ce message ne t’appartient pas.' });
+}));
 
 app.get('*', (req, res, next) => {
   if (req.path.startsWith('/api/')) return res.status(404).json({ error: 'Route API introuvable.' });
@@ -275,13 +314,17 @@ app.use((error, req, res, next) => {
   res.status(500).json({ error: 'Une erreur serveur est survenue.' });
 });
 
-const server = app.listen(port, () => console.log(`Mur de messages prêt sur http://localhost:${port}`));
-function shutdown() {
-  server.close(() => {
-    db.close();
-    process.exit(0);
-  });
-  setTimeout(() => process.exit(1), 10_000).unref();
+module.exports = app;
+
+if (!process.env.VERCEL) {
+  const server = app.listen(port, () => console.log(`Mur de messages prêt sur http://localhost:${port}`));
+  function shutdown() {
+    server.close(() => {
+      db.close();
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 10_000).unref();
+  }
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
 }
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);

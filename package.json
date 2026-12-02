@@ -1,7 +1,7 @@
 {
   "name": "mur-de-message",
   "version": "1.0.0",
-  "description": "Un mur de messages partagé, servi par Express et SQLite",
+  "description": "Un mur de messages partagé, servi par Express et libSQL",
   "type": "commonjs",
   "main": "server.js",
   "scripts": {
@@ -12,7 +12,7 @@
     "node": ">=20"
   },
   "dependencies": {
-    "better-sqlite3": "^11.3.0",
+    "@libsql/client": "^0.18.0",
     "express": "^4.19.2"
   }
 }

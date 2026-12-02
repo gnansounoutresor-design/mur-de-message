@@ -1,10 +1,10 @@
 # Mur de messages
 
-Un mur partagé de messages quotidiens, servi par Express et stocké dans SQLite. Chaque navigateur reçoit automatiquement un pseudo aléatoire réservé sur le serveur.
+Un mur partagé de messages quotidiens, servi par Express et stocké dans SQLite/libSQL. Chaque navigateur reçoit automatiquement un pseudo aléatoire réservé sur le serveur.
 
 Les fichiers initiaux sont conservés dans [`legacy/`](legacy/) à titre d’archive. La version maintenue est à la racine.
 
-## Démarrage
+## Démarrage local
 
 Prérequis : Node.js 20 ou supérieur.
 
@@ -13,9 +13,18 @@ npm ci
 npm start
 ```
 
-Ouvre ensuite [http://localhost:3001](http://localhost:3001). En développement, `npm run dev` redémarre le serveur lorsque le code change.
+Ouvre ensuite [http://localhost:3001](http://localhost:3001). En local, la base est créée dans `data/messages.db`. `npm run dev` redémarre le serveur lorsque le code change.
 
-Variables facultatives : `PORT` (port HTTP), `DATA_DIR` (dossier SQLite, `./data` par défaut), `DB_PATH` (chemin SQLite direct), `TRUST_PROXY=1` (un proxy inverse de confiance) et `WALL_TIME_ZONE` (fuseau qui détermine la date du mur, `Europe/Paris` par défaut). La base et les fichiers temporaires sont exclus de Git.
+Variables facultatives : `PORT` (port HTTP), `DATA_DIR` (dossier SQLite, `./data` par défaut), `DB_PATH` (chemin SQLite direct), `TRUST_PROXY=1` (un proxy inverse de confiance) et `WALL_TIME_ZONE` (fuseau qui détermine la date du mur, `Europe/Paris` par défaut). Pour utiliser Turso en local, définir aussi `TURSO_DATABASE_URL` et `TURSO_AUTH_TOKEN`.
+
+## Déployer sur Vercel
+
+1. Importe le dépôt `gnansounoutresor-design/mur-de-message` dans Vercel.
+2. Dans Vercel Marketplace, ajoute Turso à ce projet. L’intégration fournit `TURSO_DATABASE_URL` et `TURSO_AUTH_TOKEN`.
+3. Déploie la branche `main`. Vercel détecte Express depuis `server.js`; les fichiers de `public/` sont servis comme assets statiques.
+4. Configure `WALL_TIME_ZONE` si le mur doit changer de jour dans un autre fuseau.
+
+En production, l’application refuse de démarrer sans les deux variables Turso, plutôt que d’écrire les messages sur le système de fichiers éphémère d’une fonction.
 
 ## Fonctionnement
 
@@ -32,20 +41,16 @@ Vider les données du navigateur crée un nouveau pseudo et fait perdre l’acc�
 
 | Méthode | Route | Description |
 | --- | --- | --- |
-| `GET` | `/api/health` | État du service |
+| `GET` | `/api/health` | État du service et de la base |
 | `POST` | `/api/session` | Crée ou retrouve le pseudo à partir de `X-Visitor-Token` |
 | `GET` | `/api/walls` | Date actuelle du mur et fuseau configuré |
 | `GET` | `/api/messages?date=YYYY-MM-DD&limit=30&cursor=…` | Page d’un mur, au plus 50 messages |
-| `POST` | `/api/messages` | Crée `{ "text": "…" }` sous le pseudo lié au navigateur |
+| `POST` | `/api/messages` | Crée `{ "text": "…" }` sous le pseudo du navigateur |
 | `POST` | `/api/messages/:id/like` | Réagit au message avec `X-Visitor-Token` |
 | `DELETE` | `/api/messages/:id` | Supprime un message appartenant au visiteur |
 
 Le serveur héberge aussi le frontend sur la même origine. Il limite la taille des requêtes et les écritures par adresse IP, et ajoute des en-têtes de sécurité.
 
-## Déploiement
-
-Déployer comme un service Node persistant avec `npm ci` en commande de build et `npm start` au lancement. Monter un volume persistant et définir `DATA_DIR` sur ce volume. Garder une sauvegarde de `messages.db` et activer HTTPS. SQLite convient à une seule instance. Pour plusieurs instances, utiliser une base partagée et un limiteur de requêtes partagé.
-
 ## Limites
 
-Les pseudos ne représentent pas des personnes vérifiées : un autre navigateur obtient un autre pseudo. La limitation de débit actuelle est en mémoire et se réinitialise au redémarrage. Elle freine les abus simples, sans remplacer la modération pour un site ouvert au public.
+Les pseudos ne représentent pas des personnes vérifiées : un autre navigateur obtient un autre pseudo. La limitation de débit actuelle est en mémoire et se réinitialise au redémarrage; pour une forte fréquentation, utiliser un limiteur partagé. Prévoir une sauvegarde Turso et une modération avant une ouverture publique à grande échelle.
