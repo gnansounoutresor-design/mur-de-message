@@ -4,10 +4,18 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#6b4a31">
-<title>Mur de Messages</title>
+<meta name="description" content="Laisse un message du jour sur un mur collaboratif, sous un pseudo aléatoire. Découvre les messages des autres et consulte les archives quotidiennes.">
+<link rel="canonical" href="https://mur-message.vercel.app/">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="fr_FR">
+<meta property="og:site_name" content="Mur de Messages">
+<meta property="og:title" content="Mur de Messages en ligne — le mur du jour">
+<meta property="og:description" content="Un mur collaboratif pour laisser un mot du jour sous un pseudo aléatoire et retrouver les archives.">
+<meta property="og:url" content="https://mur-message.vercel.app/">
+<meta name="twitter:card" content="summary">
+<title>Mur de Messages en ligne — le mur du jour</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"Mur de Messages","url":"https://mur-message.vercel.app/","inLanguage":"fr","description":"Mur collaboratif de messages du jour avec pseudos aléatoires et archives quotidiennes."}</script>
 <style>
   :root{
     --wood-dark:#4a3222; --wood:#6b4a31; --wood-light:#8a6242;
@@ -17,7 +25,7 @@
     --note-sky:#a8c8e8; --note-lav:#cdb8e8; --paper-cream:#fbf6ea;
   }
   *{box-sizing:border-box;}
-  body{margin:0; padding:24px; background:#221a13; display:flex; justify-content:center;}
+  body{margin:0; padding:24px; background:#221a13; display:flex; flex-direction:column; align-items:center;}
   .wall-root{
     font-family:'Inter',sans-serif; color:var(--ink); max-width:900px; width:100%;
     background:
@@ -113,9 +121,13 @@
   .note-del{ font-size:11px; background:none; border:none; color:rgba(43,33,24,0.4); cursor:pointer; padding:2px 4px; }
   .note-del:hover{color:var(--pin-red);}
   .note-del[hidden]{display:none;}
+  .note-report{font:10px system-ui,sans-serif;color:rgba(43,33,24,.58);text-decoration:underline;text-underline-offset:2px;}
+  .note-report:hover{color:var(--pin-red);}
   button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #fff;outline-offset:3px;}
   @media(max-width:520px){body{padding:8px}.wall-root{border-width:8px}.header-tape h1{font-size:42px;padding:6px 22px}.board{padding:10px 12px 36px;gap:22px 14px}.note{width:min(170px,42vw)}}
   .empty-invite{ width:100%; text-align:center; font-family:'Caveat',cursive; font-size:24px; color:#f1e4c8; opacity:.75; padding:30px 10px; }
+  .site-footer{width:100%;max-width:900px;margin:18px auto 0;padding:12px 16px;text-align:center;color:#eee0c6;font:12px/1.8 system-ui,sans-serif}
+  .site-footer a{color:#f5d982;text-underline-offset:3px;margin:0 8px}
   @media (prefers-reduced-motion: reduce){ .note{animation:none;} }
 </style>
 </head>
@@ -124,7 +136,7 @@
 <div class="wall-root">
   <div class="header-tape">
     <h1>Mur de Messages</h1>
-    <p>Un nouveau mur chaque jour. Les souvenirs restent consultables.</p>
+    <p>Un mur collaboratif : laisse un mot du jour sous un pseudo aléatoire et retrouve les messages des jours précédents.</p>
   </div>
 
   <section class="wall-controls" aria-label="Identité et archives du mur">
@@ -151,6 +163,12 @@
   </div>
   <button class="load-older" id="loadOlder" type="button" hidden>Charger les messages précédents</button>
 </div>
+
+<footer class="site-footer" aria-label="Informations légales">
+  <a href="/conditions.html">Conditions d’utilisation</a>
+  <a href="/confidentialite.html">Confidentialité</a>
+  <a href="/mentions-legales.html">Mentions légales</a>
+</footer>
 
 <script src="/app.js" defer></script>
 </body>

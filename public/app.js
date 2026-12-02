@@ -105,6 +105,8 @@
     const el = document.createElement('div');
     el.className = `note ${colorFor(msg.id)}`;
     el.style.setProperty('--rot', `${rotationFor(msg.id)}deg`);
+    const reportSubject = encodeURIComponent(`Signalement du message de ${msg.author}`);
+    const reportBody = encodeURIComponent(`Bonjour,\n\nJe souhaite signaler ce message du ${new Date(msg.ts).toLocaleString('fr-FR')} publié sous le pseudo ${msg.author}.\n\nMotif du signalement :\n\n`);
     el.innerHTML = `
       <div class="pin-dot"></div>
       <div class="note-text">${escapeHtml(msg.text)}</div>
@@ -115,6 +117,7 @@
         </button>
         <div class="note-actions">
           <span class="note-time">${formatTime(msg.ts)}</span>
+          <a class="note-report" href="mailto:tresorbenig@gmail.com?subject=${reportSubject}&body=${reportBody}" aria-label="Signaler le message de ${escapeHtml(msg.author)}">Signaler</a>
         </div>
       </div>
     `;

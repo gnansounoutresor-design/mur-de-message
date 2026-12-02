@@ -14,6 +14,8 @@ const wallTimeZone = process.env.WALL_TIME_ZONE || 'Europe/Paris';
 const messageLimit = 220;
 const pageSize = 30;
 const windowMs = 60_000;
+const retentionCleanupIntervalMs = 24 * 60 * 60 * 1000;
+let lastRetentionCleanupAt = 0;
 const limits = new Map();
 const adminLoginLimits = new Map();
 const dateFormatter = new Intl.DateTimeFormat('en-CA', {
@@ -47,7 +49,7 @@ const db = createClient({
 
 async function initializeDatabase() {
   await db.batch([
-    'CREATE TABLE IF NOT EXISTS visitors (token_hash TEXT PRIMARY KEY, pseudonym TEXT NOT NULL, created_at INTEGER NOT NULL)',
+    'CREATE TABLE IF NOT EXISTS visitors (token_hash TEXT PRIMARY KEY, pseudonym TEXT NOT NULL, created_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL)',
     `CREATE UNIQUE INDEX IF NOT EXISTS visitors_pseudonym_idx ON visitors(pseudonym COLLATE NOCASE)`,
     `CREATE TABLE IF NOT EXISTS messages (
       id TEXT PRIMARY KEY,
@@ -86,6 +88,11 @@ async function initializeDatabase() {
   if (!names.includes('deleted_at')) {
     await db.execute('ALTER TABLE messages ADD COLUMN deleted_at INTEGER');
   }
+  const visitorColumns = await db.execute('PRAGMA table_info(visitors)');
+  if (!visitorColumns.rows.some((column) => column.name === 'last_seen_at')) {
+    await db.execute('ALTER TABLE visitors ADD COLUMN last_seen_at INTEGER NOT NULL DEFAULT 0');
+    await db.execute('UPDATE visitors SET last_seen_at = created_at WHERE last_seen_at = 0');
+  }
   await db.batch([
     'CREATE INDEX IF NOT EXISTS messages_wall_date_idx ON messages(wall_date, ts DESC, id DESC)',
     'CREATE INDEX IF NOT EXISTS likes_visitor_idx ON likes(visitor_hash, message_id)',
@@ -93,6 +100,21 @@ async function initializeDatabase() {
 }
 
 const databaseReady = initializeDatabase();
+
+async function purgeExpiredData(now = Date.now()) {
+  const cutoffDate = new Date(now);
+  cutoffDate.setUTCMonth(cutoffDate.getUTCMonth() - 12);
+  const cutoff = cutoffDate.getTime();
+  await db.batch([
+    { sql: 'DELETE FROM likes WHERE ts < ?', args: [cutoff] },
+    { sql: 'DELETE FROM likes WHERE message_id IN (SELECT id FROM messages WHERE ts < ?)', args: [cutoff] },
+    { sql: 'DELETE FROM messages WHERE ts < ?', args: [cutoff] },
+    { sql: `DELETE FROM visitors
+      WHERE last_seen_at < ?
+        AND NOT EXISTS (SELECT 1 FROM messages WHERE messages.visitor_hash = visitors.token_hash)
+        AND NOT EXISTS (SELECT 1 FROM likes WHERE likes.visitor_hash = visitors.token_hash)`, args: [cutoff] },
+  ], 'write');
+}
 
 app.disable('x-powered-by');
 app.use((req, res, next) => {
@@ -109,8 +131,12 @@ app.use(express.json({ limit: '8kb', strict: true }));
 app.use('/api', async (req, res, next) => {
   try {
     await databaseReady;
-    if (req.method === 'GET') return next();
     const now = Date.now();
+    if (now - lastRetentionCleanupAt >= retentionCleanupIntervalMs) {
+      await purgeExpiredData(now);
+      lastRetentionCleanupAt = now;
+    }
+    if (req.method === 'GET') return next();
     const key = req.ip || req.socket.remoteAddress || 'unknown';
     let entry = limits.get(key);
     if (!entry || entry.expiresAt <= now) entry = { count: 0, expiresAt: now + windowMs };
@@ -251,8 +277,8 @@ app.post('/api/session', route(async (req, res) => {
           const pseudonym = pseudonymCandidate();
           try {
             await transaction.execute({
-              sql: 'INSERT INTO visitors (token_hash, pseudonym, created_at) VALUES (?, ?, ?)',
-              args: [tokenHash, pseudonym, Date.now()],
+              sql: 'INSERT INTO visitors (token_hash, pseudonym, created_at, last_seen_at) VALUES (?, ?, ?, ?)',
+              args: [tokenHash, pseudonym, Date.now(), Date.now()],
             });
             visitor = { token_hash: tokenHash, pseudonym };
             break;
@@ -268,6 +294,7 @@ app.post('/api/session', route(async (req, res) => {
       throw error;
     }
   }
+  await db.execute({ sql: 'UPDATE visitors SET last_seen_at = ? WHERE token_hash = ?', args: [Date.now(), tokenHash] });
   res.set('Cache-Control', 'no-store').json({ pseudonym: visitor.pseudonym });
 }));
 
