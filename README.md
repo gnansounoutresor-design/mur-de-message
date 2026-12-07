@@ -51,13 +51,14 @@ En production, l’application refuse de démarrer sans les deux variables Turso
 
 ## Fonctionnement
 
-- Le serveur crée un pseudo inédit, par exemple `Renard-A13F9C`, au premier passage du navigateur. Il reste le même au rechargement et sur les murs suivants.
+- Le serveur attribue un pseudo aléatoire unique au navigateur, puis le renouvelle à chaque rechargement et après chaque publication réussie. Chaque message conserve le pseudo utilisé au moment de son envoi.
 - Une autre session de navigateur reçoit son propre pseudo. Aucun compte ni mot de passe n’est requis.
 - Le mur du jour s’ouvre automatiquement à minuit dans le fuseau configuré. Le sélecteur de date permet de relire une archive; les archives sont en lecture seule.
 - Les messages du mur quotidien et des murs personnels sont conservés dans la même base, isolés par mur. Chaque chargement renvoie au plus 30 messages, triés par nombre de réactions puis par date; le bouton « Charger les messages précédents » parcourt le reste avec un curseur sans charger tout l’historique.
 - Les visiteurs reçoivent les nouveaux messages, réactions et changements de modération en temps réel lorsque Supabase Realtime est configuré; les changements sont relus depuis Turso et le polling reste comme secours.
-- Les pseudos sont uniques dans la base, sans distinction entre majuscules et minuscules. L’identifiant secret du navigateur est conservé localement; le serveur n’en stocke que l’empreinte.
-- Les messages sont validés sur le serveur et ne peuvent pas être modifiés ou supprimés par les visiteurs. Les réactions sont limitées à une par navigateur et par message.
+- Le pseudo actif est unique dans la base, sans distinction entre majuscules et minuscules. L’identifiant secret du navigateur reste stable pour préserver les limites de réactions; le serveur n’en stocke que l’empreinte.
+- Les visiteurs peuvent aimer et poser ou remplacer une réaction emoji (😂 😮 😢 😡 👍 🎉), avec une réaction emoji active par personne et message. Le tri serveur et la pagination placent d’abord les messages ayant le total le plus élevé de « j’aime » et de réactions emoji, puis départagent par date.
+- Les messages sont validés sur le serveur et ne peuvent pas être modifiés ou supprimés par les visiteurs.
 
 Vider les données du navigateur crée un nouveau pseudo. Le pseudo n’est pas une identité vérifiée et ne se récupère pas sur un autre appareil : cela garde le parcours simple, sans compte visiteur.
 
@@ -82,10 +83,12 @@ Vider les données du navigateur crée un nouveau pseudo. Le pseudo n’est pas 
 | `GET` | `/api/messages?date=YYYY-MM-DD&limit=30&cursor=…` | Page d’un mur, au plus 50 messages |
 | `POST` | `/api/messages` | Crée `{ "text": "…" }` sous le pseudo du navigateur |
 | `POST` | `/api/messages/:id/like` | Réagit au message avec `X-Visitor-Token` |
+| `POST` | `/api/messages/:id/reaction` | Ajoute, remplace ou retire une réaction emoji |
 | `GET` | `/api/public-walls/:slug` | Renvoie le titre et l’apparence du mur public |
 | `GET` | `/api/public-walls/:slug/messages` | Charge les messages et synchronise les modifications de modération |
 | `POST` | `/api/public-walls/:slug/messages` | Publie un message sur ce mur |
 | `POST` | `/api/public-walls/:slug/messages/:id/like` | Réagit à un message de ce mur |
+| `POST` | `/api/public-walls/:slug/messages/:id/reaction` | Ajoute, remplace ou retire une réaction emoji |
 | `POST` | `/api/wall-requests` | Crée une demande et retourne le code de suivi |
 | `POST` | `/api/wall-request-status` | Consulte le statut en envoyant le code dans le corps de la requête |
 | `POST` | `/api/personal-walls` | Crée ou actualise un mur approuvé avec `X-Wall-Owner-Code` |

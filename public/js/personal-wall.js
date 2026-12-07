@@ -1,5 +1,6 @@
 (() => {
   const board = document.getElementById('board');
+  const pageShell = document.getElementById('wallPage');
   const wallTitle = document.getElementById('wallTitle');
   const wallStatus = document.getElementById('wallStatus');
   const compose = document.getElementById('compose');
@@ -11,6 +12,7 @@
   const loadOlderButton = document.getElementById('loadOlder');
   const shareButton = document.getElementById('shareWall');
   const messages = new Map();
+  const reactionEmojis = ['😂','😮','😢','😡','👍','🎉'];
   let visitorToken = '';
   let slug = '';
   let nextCursor = null;
@@ -41,6 +43,11 @@
     if (!response.ok) throw new Error(await responseError(response));
     return response.json();
   }
+  function showPseudonym(pseudonym) {
+    if (typeof pseudonym !== 'string' || !pseudonym) return;
+    window.wallPseudonym = pseudonym;
+    composePseudo.textContent = pseudonym;
+  }
   async function loadWall() {
     const response = await fetch(`/api/public-walls/${encodeURIComponent(slug)}`, { cache: 'no-store' });
     if (!response.ok) throw new Error(await responseError(response));
@@ -65,13 +72,13 @@
   function applyWall(wall) {
     document.title = `${wall.title} — Mur de Messages`;
     wallTitle.textContent = wall.title;
-    board.style.setProperty('--wall-frame', wall.appearance.frame);
+    pageShell.style.setProperty('--wall-frame', wall.appearance.frame);
+    pageShell.style.backgroundColor = wall.appearance.background;
     board.style.setProperty('--wall-note', wall.appearance.note);
     board.style.setProperty('--wall-text', wall.appearance.text);
     board.style.setProperty('--wall-pin', wall.appearance.pin);
     board.dataset.font = wall.appearance.font;
-    board.dataset.decoration = wall.appearance.decoration;
-    board.style.backgroundColor = wall.appearance.background;
+    pageShell.dataset.decoration = wall.appearance.decoration;
     const icons = { winter: ' ✦', spring: ' ❀', pink: ' ♡', blue: ' ✦', autumn: ' ✿', none: '' };
     wallTitle.dataset.decorationIcon = icons[wall.appearance.decoration] || '';
     wallStatus.textContent = '';
@@ -95,6 +102,13 @@
     if (!response.ok) throw new Error(await responseError(response));
     return response.json();
   }
+  async function reactToMessage(id, emoji) {
+    const response = await fetch(`/api/public-walls/${encodeURIComponent(slug)}/messages/${encodeURIComponent(id)}/reaction`, {
+      method: 'POST', headers: headers({ 'Content-Type': 'application/json' }), body: JSON.stringify({ emoji }),
+    });
+    if (!response.ok) throw new Error(await responseError(response));
+    return response.json();
+  }
   function formatTime(ts) { return new Date(ts).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); }
   function hash(value) { let output = 0; for (let i = 0; i < value.length; i += 1) output = (output * 31 + value.charCodeAt(i)) | 0; return Math.abs(output); }
   function renderNote(message) {
@@ -103,7 +117,7 @@
     note.style.setProperty('--rotation', `${(hash(message.id + 'wall') % 9) - 4}deg`);
     const reportSubject = encodeURIComponent(`Signalement du message de ${message.author}`);
     const reportBody = encodeURIComponent(`Bonjour,\n\nJe souhaite signaler ce message sur le mur « ${wallTitle.textContent} », publié sous le pseudo ${message.author}.\n\nMotif du signalement :\n\n`);
-    note.innerHTML = `<i class="pin-dot" aria-hidden="true"></i><div class="note-text"></div><div class="note-author"></div><div class="note-footer"><button class="like-button" type="button" aria-label="Aimer le message">♡ <span></span></button><span class="note-actions"><time></time><a class="note-report" href="mailto:tresorbenig@gmail.com?subject=${reportSubject}&body=${reportBody}">Signaler</a></span></div>`;
+    note.innerHTML = `<i class="pin-dot" aria-hidden="true"></i><div class="note-text"></div><div class="note-author"></div><div class="note-footer"><button class="like-button" type="button" aria-label="Aimer le message">♡ <span></span></button><span class="note-actions"><time></time><a class="note-report" href="mailto:tresorbenig@gmail.com?subject=${reportSubject}&body=${reportBody}">Signaler</a></span></div><div class="note-reactions" aria-label="Réactions emoji"></div>`;
     note.querySelector('.note-text').textContent = message.text;
     note.querySelector('.note-author').textContent = `— ${message.author}`;
     note.querySelector('time').textContent = formatTime(message.ts);
@@ -121,6 +135,26 @@
         renderBoard();
       } catch (error) { composeError.textContent = error.message; like.disabled = false; }
     });
+    const reactionRow = note.querySelector('.note-reactions');
+    reactionEmojis.forEach(emoji => {
+      const count = Number(message.reactionCounts?.[emoji] || 0);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = `reaction-chip${message.myReaction === emoji ? ' selected' : ''}`;
+      button.textContent = `${emoji}${count ? ` ${count}` : ''}`;
+      button.setAttribute('aria-label', `${emoji}, ${count} réactions`);
+      button.setAttribute('aria-pressed', String(message.myReaction === emoji));
+      button.addEventListener('click', async () => {
+        button.disabled = true;
+        try {
+          const result = await reactToMessage(message.id, message.myReaction === emoji ? null : emoji);
+          message.reactionCounts = result.reactionCounts;
+          message.myReaction = result.myReaction;
+          renderBoard();
+        } catch (error) { composeError.textContent = error.message; button.disabled = false; }
+      });
+      reactionRow.append(button);
+    });
     return note;
   }
   function renderBoard() {
@@ -134,9 +168,10 @@
     }
     const notes = document.createElement('div');
     notes.className = 'notes';
-    [...messages.values()].sort((a, b) => b.likes - a.likes || b.ts - a.ts || b.id.localeCompare(a.id)).forEach(message => notes.append(renderNote(message)));
+    [...messages.values()].sort((a, b) => score(b) - score(a) || b.ts - a.ts || b.id.localeCompare(a.id)).forEach(message => notes.append(renderNote(message)));
     board.append(notes);
   }
+  function score(message) { return Number(message.likes || 0) + Object.values(message.reactionCounts || {}).reduce((sum, count) => sum + Number(count || 0), 0); }
   async function loadAndRender({ append = false, quiet = false, incremental = false } = {}) {
     if (loading) return;
     loading = true;
@@ -229,6 +264,7 @@
       });
       if (!response.ok) throw new Error(await responseError(response));
       const message = await response.json();
+      showPseudonym(message.nextPseudonym);
       messages.set(message.id, message);
       input.value = '';
       charCount.textContent = '0 / 220';

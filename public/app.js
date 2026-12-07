@@ -11,6 +11,7 @@
   const loadOlderButton = document.getElementById('loadOlder');
   const messagesById = new Map();
   const palette = ['note-yellow','note-mint','note-coral','note-sky','note-lav'];
+  const reactionEmojis = ['😂','😮','😢','😡','👍','🎉'];
   let visitorToken = null;
   let nextCursor = null;
   let today = null;
@@ -31,6 +32,11 @@
   }
 
   function requestHeaders(extra={}){ return { ...extra, 'X-Visitor-Token': visitorToken }; }
+  function showPseudonym(pseudonym){
+    if(typeof pseudonym !== 'string' || !pseudonym) return;
+    currentPseudo.textContent = pseudonym;
+    composePseudo.textContent = pseudonym;
+  }
   async function responseError(res){
     try{ return (await res.json()).error || `Erreur ${res.status}`; }
     catch{ return `Erreur ${res.status}`; }
@@ -41,8 +47,7 @@
     const res = await fetch('/api/session', { method:'POST', headers:requestHeaders() });
     if(!res.ok) throw new Error(await responseError(res));
     const session = await res.json();
-    currentPseudo.textContent = session.pseudonym;
-    composePseudo.textContent = session.pseudonym;
+    showPseudonym(session.pseudonym);
   }
 
   async function updateToday(){
@@ -107,6 +112,11 @@
     if(!res.ok) throw new Error(await responseError(res));
     return res.json();
   }
+  async function reactToMessage(id, emoji){
+    const res = await fetch(`/api/messages/${encodeURIComponent(id)}/reaction`, { method:'POST', headers:requestHeaders({ 'Content-Type':'application/json' }), body:JSON.stringify({ emoji }) });
+    if(!res.ok) throw new Error(await responseError(res));
+    return res.json();
+  }
 
   function renderNote(msg){
     const el = document.createElement('div');
@@ -127,6 +137,7 @@
           <a class="note-report" href="mailto:tresorbenig@gmail.com?subject=${reportSubject}&body=${reportBody}" aria-label="Signaler le message de ${escapeHtml(msg.author)}">Signaler</a>
         </div>
       </div>
+      <div class="note-reactions" aria-label="Réactions emoji"></div>
     `;
 
     el.querySelector('.note-like').addEventListener('click', async (event) => {
@@ -140,6 +151,26 @@
         renderBoard();
       }catch(error){ errorMsg.textContent = error.message; button.disabled = false; }
     });
+    const reactionRow = el.querySelector('.note-reactions');
+    reactionEmojis.forEach(emoji => {
+      const count = Number(msg.reactionCounts?.[emoji] || 0);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = `reaction-chip${msg.myReaction === emoji ? ' selected' : ''}`;
+      button.textContent = `${emoji}${count ? ` ${count}` : ''}`;
+      button.setAttribute('aria-label', `${emoji}, ${count} réactions`);
+      button.setAttribute('aria-pressed', String(msg.myReaction === emoji));
+      button.addEventListener('click', async () => {
+        button.disabled = true;
+        try {
+          const result = await reactToMessage(msg.id, msg.myReaction === emoji ? null : emoji);
+          msg.reactionCounts = result.reactionCounts;
+          msg.myReaction = result.myReaction;
+          renderBoard();
+        } catch(error) { errorMsg.textContent = error.message; button.disabled = false; }
+      });
+      reactionRow.append(button);
+    });
 
     return el;
   }
@@ -150,9 +181,10 @@
       board.innerHTML = '<div class="empty-invite">Ce mur est encore vide. Épingle le premier mot du jour !</div>';
       return;
     }
-    const messages = [...messagesById.values()].sort((a,b) => b.likes-a.likes || b.ts-a.ts || b.id.localeCompare(a.id));
+    const messages = [...messagesById.values()].sort((a,b) => score(b)-score(a) || b.ts-a.ts || b.id.localeCompare(a.id));
     messages.forEach((message) => board.appendChild(renderNote(message)));
   }
+  function score(message){ return Number(message.likes || 0) + Object.values(message.reactionCounts || {}).reduce((sum, count) => sum + Number(count || 0), 0); }
 
   async function loadAndRender({append=false, quiet=false, incremental=false}={}){
     if(loading || !wallDate.value) return;
@@ -256,6 +288,7 @@
     pinBtn.textContent = 'Épinglage…';
     try{
       const message = await postMessage(text);
+      showPseudonym(message.nextPseudonym);
       input.value = '';
       charCount.textContent = '0 / 220';
       messagesById.set(message.id, message);

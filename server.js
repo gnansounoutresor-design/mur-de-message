@@ -92,6 +92,13 @@ async function initializeDatabase() {
       ts INTEGER NOT NULL,
       PRIMARY KEY (message_id, visitor_hash)
     )`,
+    `CREATE TABLE IF NOT EXISTS reactions (
+      message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+      visitor_hash TEXT NOT NULL,
+      emoji TEXT NOT NULL,
+      ts INTEGER NOT NULL,
+      PRIMARY KEY (message_id, visitor_hash)
+    )`,
     `CREATE TABLE IF NOT EXISTS wall_requests (
       id TEXT PRIMARY KEY,
       title TEXT NOT NULL,
@@ -152,6 +159,7 @@ async function initializeDatabase() {
     'CREATE INDEX IF NOT EXISTS messages_change_sync_idx ON messages(wall_id, updated_at, id)',
     'CREATE INDEX IF NOT EXISTS messages_daily_change_sync_idx ON messages(wall_date, updated_at, id) WHERE wall_id IS NULL',
     'CREATE INDEX IF NOT EXISTS likes_visitor_idx ON likes(visitor_hash, message_id)',
+    'CREATE INDEX IF NOT EXISTS reactions_message_idx ON reactions(message_id, emoji)',
     'CREATE INDEX IF NOT EXISTS wall_requests_status_idx ON wall_requests(status, created_at DESC)',
     'CREATE INDEX IF NOT EXISTS personal_walls_activity_idx ON personal_walls(last_activity_at DESC)',
   ], 'write');
@@ -274,9 +282,31 @@ function wallResponse(row) {
     publicUrl: `/w/${encodeURIComponent(row.slug)}`,
   };
 }
-const publicMessage = ({ id, author, text, likes, ts, likedByYou }) => ({
-  id, author, text, likes, ts, likedByYou: Boolean(likedByYou),
+const publicMessage = ({ id, author, text, likes, ts, likedByYou, reactionCounts = {}, myReaction = null }) => ({
+  id, author, text, likes, ts, likedByYou: Boolean(likedByYou), reactionCounts, myReaction,
 });
+const allowedReactions = new Set(['❤️', '😂', '😮', '😢', '😡', '👍', '🎉']);
+async function addReactionData(rows, visitorHash) {
+  if (!rows.length) return [];
+  const ids = rows.map(row => row.id);
+  const placeholders = ids.map(() => '?').join(', ');
+  const result = await db.execute({
+    sql: `SELECT message_id, emoji, COUNT(*) AS count, MAX(CASE WHEN visitor_hash = ? THEN emoji END) AS my_reaction
+      FROM reactions WHERE message_id IN (${placeholders}) GROUP BY message_id, emoji`,
+    args: [visitorHash, ...ids],
+  });
+  const byMessage = new Map();
+  for (const row of result.rows) {
+    if (!byMessage.has(row.message_id)) byMessage.set(row.message_id, { counts: {}, mine: null });
+    const data = byMessage.get(row.message_id);
+    data.counts[row.emoji] = Number(row.count);
+    if (row.my_reaction) data.mine = row.my_reaction;
+  }
+  return rows.map(row => {
+    const data = byMessage.get(row.id) || { counts: {}, mine: null };
+    return { ...row, reactionCounts: data.counts, myReaction: data.mine };
+  });
+}
 const route = (handler) => (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
 const realtimeTopicPattern = /^(?:daily:\d{4}-\d{2}-\d{2}|wall:[a-z0-9-]{12,64})$/;
 let realtimeFailureLogged = false;
@@ -420,6 +450,31 @@ function pseudonymCandidate() {
   return `${name}-${crypto.randomBytes(4).toString('hex').slice(0, 6).toUpperCase()}`;
 }
 
+async function rotateVisitorPseudonym(tokenHash) {
+  const transaction = await db.transaction('write');
+  try {
+    for (let attempt = 0; attempt < 16; attempt += 1) {
+      const pseudonym = pseudonymCandidate();
+      try {
+        const result = await transaction.execute({
+          sql: 'UPDATE visitors SET pseudonym = ?, last_seen_at = ? WHERE token_hash = ?',
+          args: [pseudonym, Date.now(), tokenHash],
+        });
+        if (!result.rowsAffected) throw new Error('Visiteur introuvable pendant le renouvellement du pseudo.');
+        await transaction.commit();
+        return pseudonym;
+      } catch (error) {
+        if (String(error.code || error.message).toUpperCase().includes('UNIQUE')) continue;
+        throw error;
+      }
+    }
+    throw new Error('Impossible de générer un pseudo disponible. Réessaie.');
+  } catch (error) {
+    await transaction.rollback();
+    throw error;
+  }
+}
+
 app.get('/api/health', route(async (req, res) => {
   await databaseReady;
   await db.execute('SELECT 1');
@@ -465,6 +520,7 @@ app.post('/api/session', route(async (req, res) => {
       throw error;
     }
   }
+  visitor = { ...visitor, pseudonym: await rotateVisitorPseudonym(tokenHash) };
   await db.execute({ sql: 'UPDATE visitors SET last_seen_at = ? WHERE token_hash = ?', args: [Date.now(), tokenHash] });
   res.set('Cache-Control', 'no-store').json({ pseudonym: visitor.pseudonym });
 }));
@@ -515,7 +571,8 @@ app.get('/api/public-walls/:slug/messages', route(async (req, res) => {
     const nextCursor = last
       ? Buffer.from(JSON.stringify([last.updated_at, last.id])).toString('base64url')
       : String(req.query.changes);
-    const updates = rows.map((row) => ({ ...publicMessage(row), deleted: row.deleted_at !== null }));
+      const enriched = await addReactionData(rows, visitor.token_hash);
+      const updates = enriched.map((row) => ({ ...publicMessage(row), deleted: row.deleted_at !== null }));
     return res.set('Cache-Control', 'no-store').json({ changes: updates, nextChanges: nextCursor, hasMore: changed.rows.length > 100 });
   }
 
@@ -544,7 +601,8 @@ app.get('/api/public-walls/:slug/messages', route(async (req, res) => {
   const result = isIncremental ? await db.execute({
     sql: `SELECT m.id, m.author, m.text, m.likes, m.ts,
         (m.visitor_hash = ?1) AS isOwner,
-        EXISTS (SELECT 1 FROM likes l WHERE l.message_id = m.id AND l.visitor_hash = ?1) AS likedByYou
+        EXISTS (SELECT 1 FROM likes l WHERE l.message_id = m.id AND l.visitor_hash = ?1) AS likedByYou,
+        m.likes + (SELECT COUNT(*) FROM reactions r WHERE r.message_id = m.id) AS reaction_score
       FROM messages m
       WHERE m.wall_id = ?2 AND m.deleted_at IS NULL
         AND (m.ts > ?3 OR (m.ts = ?3 AND m.id > ?4))
@@ -553,17 +611,19 @@ app.get('/api/public-walls/:slug/messages', route(async (req, res) => {
   }) : await db.execute({
     sql: `SELECT m.id, m.author, m.text, m.likes, m.ts,
         (m.visitor_hash = ?1) AS isOwner,
-        EXISTS (SELECT 1 FROM likes l WHERE l.message_id = m.id AND l.visitor_hash = ?1) AS likedByYou
+        EXISTS (SELECT 1 FROM likes l WHERE l.message_id = m.id AND l.visitor_hash = ?1) AS likedByYou,
+        m.likes + (SELECT COUNT(*) FROM reactions r WHERE r.message_id = m.id) AS reaction_score
       FROM messages m
       WHERE m.wall_id = ?2 AND m.deleted_at IS NULL
-        AND (?3 IS NULL OR m.likes < ?3 OR (m.likes = ?3 AND (m.ts < ?4 OR (m.ts = ?4 AND m.id < ?5))))
-      ORDER BY m.likes DESC, m.ts DESC, m.id DESC LIMIT ?6`,
+        AND (?3 IS NULL OR reaction_score < ?3 OR (reaction_score = ?3 AND (m.ts < ?4 OR (m.ts = ?4 AND m.id < ?5))))
+      ORDER BY reaction_score DESC, m.ts DESC, m.id DESC LIMIT ?6`,
     args: [visitor.token_hash, wall.id, before?.likes ?? null, before?.ts ?? null, before?.id ?? null, limit],
   });
-  const messages = result.rows.map(publicMessage);
+  const enriched = await addReactionData(result.rows, visitor.token_hash);
+  const messages = enriched.map(publicMessage);
   const last = messages.at(-1);
   const nextCursor = !isIncremental && messages.length === limit
-    ? Buffer.from(JSON.stringify([last.likes, last.ts, last.id])).toString('base64url')
+    ? Buffer.from(JSON.stringify([last.likes + Object.values(last.reactionCounts).reduce((sum, count) => sum + count, 0), last.ts, last.id])).toString('base64url')
     : null;
   res.set('Cache-Control', 'no-store').json({
     messages,
@@ -589,8 +649,11 @@ app.post('/api/public-walls/:slug/messages', route(async (req, res) => {
     { sql: 'INSERT INTO messages (id, author, text, likes, ts, updated_at, visitor_hash, wall_date, wall_id) VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?)', args: [message.id, message.author, message.text, timestamp, timestamp, message.visitorHash, wallDateAt(timestamp), wall.id] },
     { sql: 'UPDATE personal_walls SET last_activity_at = ?, updated_at = ? WHERE id = ?', args: [timestamp, timestamp, wall.id] },
   ], 'write');
+  let nextPseudonym = visitor.pseudonym;
+  try { nextPseudonym = await rotateVisitorPseudonym(visitor.token_hash); }
+  catch (error) { console.warn('[visitor] Could not rotate pseudonym after a personal-wall post.'); }
   await publishRealtimeEvent(`wall:${wall.slug}`);
-  res.status(201).json(publicMessage({ ...message, likes: 0, isOwner: true, likedByYou: false }));
+  res.status(201).json({ ...publicMessage({ ...message, likes: 0, isOwner: true, likedByYou: false }), nextPseudonym });
 }));
 
 app.post('/api/public-walls/:slug/messages/:id/like', route(async (req, res) => {
@@ -633,6 +696,26 @@ app.post('/api/public-walls/:slug/messages/:id/like', route(async (req, res) => 
     await transaction.rollback();
     throw error;
   }
+}));
+
+app.post('/api/public-walls/:slug/messages/:id/reaction', route(async (req, res) => {
+  const visitor = await getVisitor(req, res);
+  if (!visitor) return;
+  const emoji = req.body?.emoji === null ? null : String(req.body?.emoji || '');
+  if (emoji && !allowedReactions.has(emoji)) return res.status(400).json({ error: 'Réaction non autorisée.' });
+  const wallResult = await db.execute({ sql: 'SELECT id, slug, status FROM personal_walls WHERE slug = ?', args: [req.params.slug] });
+  const wall = wallResult.rows[0];
+  if (!wall) return res.status(404).json({ error: 'Mur introuvable.' });
+  if (wall.status !== 'active') return res.status(410).json({ error: 'Ce mur est temporairement indisponible.' });
+  const message = await db.execute({ sql: 'SELECT id FROM messages WHERE id = ? AND wall_id = ? AND deleted_at IS NULL', args: [req.params.id, wall.id] });
+  if (!message.rows.length) return res.status(404).json({ error: 'Message introuvable.' });
+  if (emoji) await db.execute({ sql: `INSERT INTO reactions (message_id, visitor_hash, emoji, ts) VALUES (?, ?, ?, ?)
+    ON CONFLICT(message_id, visitor_hash) DO UPDATE SET emoji = excluded.emoji, ts = excluded.ts`, args: [req.params.id, visitor.token_hash, emoji, Date.now()] });
+  else await db.execute({ sql: 'DELETE FROM reactions WHERE message_id = ? AND visitor_hash = ?', args: [req.params.id, visitor.token_hash] });
+  await db.execute({ sql: 'UPDATE messages SET updated_at = MAX(?, updated_at + 1) WHERE id = ?', args: [Date.now(), req.params.id] });
+  await publishRealtimeEvent(`wall:${wall.slug}`);
+  const data = await addReactionData([{ id: req.params.id }], visitor.token_hash);
+  res.set('Cache-Control', 'no-store').json({ reactionCounts: data[0].reactionCounts, myReaction: data[0].myReaction });
 }));
 
 app.post('/api/wall-requests', route(async (req, res) => {
@@ -813,7 +896,8 @@ app.get('/api/messages', route(async (req, res) => {
     const nextCursor = last
       ? Buffer.from(JSON.stringify([last.updated_at, last.id])).toString('base64url')
       : String(req.query.changes);
-    const updates = rows.map((row) => ({ ...publicMessage(row), deleted: row.deleted_at !== null }));
+    const enriched = await addReactionData(rows, visitor.token_hash);
+    const updates = enriched.map((row) => ({ ...publicMessage(row), deleted: row.deleted_at !== null }));
     return res.set('Cache-Control', 'no-store').json({ changes: updates, nextChanges: nextCursor, hasMore: changed.rows.length > 100 });
   }
   const syncBaseline = Date.now();
@@ -845,7 +929,8 @@ app.get('/api/messages', route(async (req, res) => {
     const result = await db.execute({
       sql: `SELECT m.id, m.author, m.text, m.likes, m.ts,
           (m.visitor_hash = ?1) AS isOwner,
-          EXISTS (SELECT 1 FROM likes l WHERE l.message_id = m.id AND l.visitor_hash = ?1) AS likedByYou
+          EXISTS (SELECT 1 FROM likes l WHERE l.message_id = m.id AND l.visitor_hash = ?1) AS likedByYou,
+          m.likes + (SELECT COUNT(*) FROM reactions r WHERE r.message_id = m.id) AS reaction_score
         FROM messages m
         WHERE m.wall_id IS NULL AND m.wall_date = ?2 AND m.deleted_at IS NULL
           AND (m.ts > ?3 OR (m.ts = ?3 AND m.id > ?4))
@@ -853,7 +938,7 @@ app.get('/api/messages', route(async (req, res) => {
         LIMIT ?5`,
       args: [visitor.token_hash, wallDate, after.ts, after.id, 50],
     });
-    const messages = result.rows.map(publicMessage);
+    const messages = (await addReactionData(result.rows, visitor.token_hash)).map(publicMessage);
     res.set('Cache-Control', 'no-store').json({ date: wallDate, timeZone: wallTimeZone, messages, hasMore: messages.length === 50 });
     return;
   }
@@ -861,18 +946,20 @@ app.get('/api/messages', route(async (req, res) => {
   const result = await db.execute({
     sql: `SELECT m.id, m.author, m.text, m.likes, m.ts,
         (m.visitor_hash = ?1) AS isOwner,
-        EXISTS (SELECT 1 FROM likes l WHERE l.message_id = m.id AND l.visitor_hash = ?1) AS likedByYou
+        EXISTS (SELECT 1 FROM likes l WHERE l.message_id = m.id AND l.visitor_hash = ?1) AS likedByYou,
+        m.likes + (SELECT COUNT(*) FROM reactions r WHERE r.message_id = m.id) AS reaction_score
       FROM messages m
       WHERE m.wall_id IS NULL AND m.wall_date = ?2 AND m.deleted_at IS NULL
-        AND (?3 IS NULL OR m.likes < ?3 OR (m.likes = ?3 AND (m.ts < ?4 OR (m.ts = ?4 AND m.id < ?5))))
-      ORDER BY m.likes DESC, m.ts DESC, m.id DESC
+        AND (?3 IS NULL OR reaction_score < ?3 OR (reaction_score = ?3 AND (m.ts < ?4 OR (m.ts = ?4 AND m.id < ?5))))
+      ORDER BY reaction_score DESC, m.ts DESC, m.id DESC
       LIMIT ?6`,
     args: [visitor.token_hash, wallDate, before.likes, before.ts, before.id, limit],
   });
-  const messages = result.rows.map(publicMessage);
+  const enriched = await addReactionData(result.rows, visitor.token_hash);
+  const messages = enriched.map(publicMessage);
   const last = messages.at(-1);
   const nextCursor = messages.length === limit
-    ? Buffer.from(JSON.stringify([last.likes, last.ts, last.id])).toString('base64url')
+    ? Buffer.from(JSON.stringify([last.likes + Object.values(last.reactionCounts).reduce((sum, count) => sum + count, 0), last.ts, last.id])).toString('base64url')
     : null;
   res.set('Cache-Control', 'no-store').json({
     date: wallDate,
@@ -898,8 +985,11 @@ app.post('/api/messages', route(async (req, res) => {
     sql: 'INSERT INTO messages (id, author, text, likes, ts, updated_at, visitor_hash, wall_date) VALUES (?, ?, ?, 0, ?, ?, ?, ?)',
     args: [message.id, message.author, message.text, message.ts, message.ts, message.visitorHash, message.wallDate],
   });
+  let nextPseudonym = visitor.pseudonym;
+  try { nextPseudonym = await rotateVisitorPseudonym(visitor.token_hash); }
+  catch (error) { console.warn('[visitor] Could not rotate pseudonym after a daily-wall post.'); }
   await publishRealtimeEvent(`daily:${message.wallDate}`);
-  res.status(201).json(publicMessage({ ...message, likes: 0, isOwner: true, likedByYou: false }));
+  res.status(201).json({ ...publicMessage({ ...message, likes: 0, isOwner: true, likedByYou: false }), nextPseudonym });
 }));
 
 app.post('/api/messages/:id/like', route(async (req, res) => {
@@ -931,6 +1021,22 @@ app.post('/api/messages/:id/like', route(async (req, res) => {
     await transaction.rollback();
     throw error;
   }
+}));
+
+app.post('/api/messages/:id/reaction', route(async (req, res) => {
+  const visitor = await getVisitor(req, res);
+  if (!visitor) return;
+  const emoji = req.body?.emoji === null ? null : String(req.body?.emoji || '');
+  if (emoji && !allowedReactions.has(emoji)) return res.status(400).json({ error: 'Réaction non autorisée.' });
+  const message = await db.execute({ sql: 'SELECT id, wall_date FROM messages WHERE id = ? AND wall_id IS NULL AND deleted_at IS NULL', args: [req.params.id] });
+  if (!message.rows.length) return res.status(404).json({ error: 'Message introuvable.' });
+  if (emoji) await db.execute({ sql: `INSERT INTO reactions (message_id, visitor_hash, emoji, ts) VALUES (?, ?, ?, ?)
+    ON CONFLICT(message_id, visitor_hash) DO UPDATE SET emoji = excluded.emoji, ts = excluded.ts`, args: [req.params.id, visitor.token_hash, emoji, Date.now()] });
+  else await db.execute({ sql: 'DELETE FROM reactions WHERE message_id = ? AND visitor_hash = ?', args: [req.params.id, visitor.token_hash] });
+  await db.execute({ sql: 'UPDATE messages SET updated_at = MAX(?, updated_at + 1) WHERE id = ?', args: [Date.now(), req.params.id] });
+  await publishRealtimeEvent(`daily:${message.rows[0].wall_date}`);
+  const data = await addReactionData([{ id: req.params.id }], visitor.token_hash);
+  res.set('Cache-Control', 'no-store').json({ reactionCounts: data[0].reactionCounts, myReaction: data[0].myReaction });
 }));
 
 function rejectAdminRequest(req, res) {

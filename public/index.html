@@ -120,6 +120,10 @@
   .note-like:hover{background:rgba(255,255,255,0.75);}
   .note-like:active{transform:scale(0.92);}
   .note-like.liked{color:var(--pin-red);}
+  .note-reactions{display:flex;flex-wrap:wrap;gap:4px;margin-top:7px;}
+  .reaction-chip{border:1px solid rgba(43,33,24,.12);border-radius:12px;padding:2px 5px;background:rgba(255,255,255,.48);font-size:11px;line-height:1.35;cursor:pointer;}
+  .reaction-chip:hover,.reaction-chip.selected{background:#fff;border-color:var(--pin-red);}
+  .reaction-chip:disabled{opacity:.55;cursor:wait;}
   .note-del{ font-size:11px; background:none; border:none; color:rgba(43,33,24,0.4); cursor:pointer; padding:2px 4px; }
   .note-del:hover{color:var(--pin-red);}
   .note-del[hidden]{display:none;}
@@ -175,6 +179,6 @@
 </footer>
 
 <script src="/realtime.js?v=1" defer></script>
-<script src="/app.js?v=4" defer></script>
+<script src="/app.js?v=5" defer></script>
 </body>
 </html>
