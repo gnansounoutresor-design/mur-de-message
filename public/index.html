@@ -4,6 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#6b4a31">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="google-site-verification" content="_p6RKWMs_XBSIvE3AREFtkGUt0l41qgY-JSQf4f8Fag">
 <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6666927405333644" crossorigin="anonymous"></script>
 <meta name="description" content="Laisse un message du jour sur un mur collaboratif, sous un pseudo aléatoire. Découvre les messages des autres et consulte les archives quotidiennes.">
@@ -48,6 +51,7 @@
   .header-tape .theme-label{display:inline-flex;align-items:center;gap:6px;margin:8px 0 0;padding:5px 10px;border:1px solid rgba(255,255,255,.22);border-radius:999px;background:rgba(43,33,24,.45);font-size:12px;color:#fff0c9;opacity:.95;}
   .header-tape .api-tag{ font-size:11px; color:#f1e4c8; opacity:.55; margin-top:4px; }
   .wall-controls{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:16px;padding:10px 20px 20px;color:#fbf6ea;font-size:13px;}
+  .wall-quick-actions{display:flex;justify-content:center;gap:10px;flex-wrap:wrap;margin:14px auto 0;}
   .wall-identity,.wall-archive{display:flex;align-items:center;gap:9px;background:rgba(43,33,24,.72);padding:9px 13px;border-radius:20px;}
   .wall-identity strong{color:#f5d982;}
   .wall-archive input{border:1px solid rgba(255,255,255,.25);border-radius:7px;background:#fbf6ea;color:#2b2118;padding:5px 8px;font:inherit;}
@@ -134,7 +138,7 @@
   .note-del{ font-size:11px; background:none; border:none; color:rgba(43,33,24,0.4); cursor:pointer; padding:2px 4px; }
   .note-del:hover{color:var(--pin-red);}
   .note-del[hidden]{display:none;}
-  .note-report{font:10px system-ui,sans-serif;color:rgba(43,33,24,.58);text-decoration:underline;text-underline-offset:2px;}
+  .note-report{border:0;background:transparent;padding:0;font:10px system-ui,sans-serif;color:rgba(43,33,24,.58);text-decoration:underline;text-underline-offset:2px;cursor:pointer;}
   .note-report:hover{color:var(--pin-red);}
   button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #fff;outline-offset:3px;}
   @media(max-width:520px){body{padding:8px}.wall-root{border-width:8px}.header-tape h1{font-size:42px;padding:6px 22px}.board{padding:10px 12px 36px;gap:22px 14px}.note{width:min(170px,42vw)}}
@@ -176,6 +180,7 @@
     <div class="status-msg" id="statusMsg" role="status" aria-live="polite">Chargement du mur…</div>
   </div>
   <button class="load-older" id="loadOlder" type="button" hidden>Charger les messages précédents</button>
+  <div class="wall-quick-actions"><button class="load-older" id="shareWall" type="button">Partager le mur</button><button class="load-older" id="installApp" type="button" hidden>Installer l’application</button></div>
 </div>
 
 <footer class="site-footer" aria-label="Informations légales">
@@ -188,5 +193,6 @@
 
 <script src="/realtime.js?v=1" defer></script>
 <script src="/app.js?v=6" defer></script>
+<script src="/js/pwa.js?v=1" defer></script>
 </body>
 </html>

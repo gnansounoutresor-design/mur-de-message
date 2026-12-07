@@ -109,15 +109,25 @@
     if (!response.ok) throw new Error(await responseError(response));
     return response.json();
   }
+  async function reportMessage(id, button) {
+    if (button.disabled) return;
+    button.disabled = true;
+    try {
+      const response = await fetch(`/api/public-walls/${encodeURIComponent(slug)}/messages/${encodeURIComponent(id)}/report`, {
+        method: 'POST', headers: headers({ 'Content-Type': 'application/json' }), body: JSON.stringify({ reason: 'other' }),
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+      button.textContent = 'Signalé';
+      button.setAttribute('aria-label', 'Message déjà signalé');
+    } catch (error) { composeError.textContent = error.message; button.disabled = false; }
+  }
   function formatTime(ts) { return new Date(ts).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); }
   function hash(value) { let output = 0; for (let i = 0; i < value.length; i += 1) output = (output * 31 + value.charCodeAt(i)) | 0; return Math.abs(output); }
   function renderNote(message) {
     const note = document.createElement('article');
     note.className = 'note';
     note.style.setProperty('--rotation', `${(hash(message.id + 'wall') % 9) - 4}deg`);
-    const reportSubject = encodeURIComponent(`Signalement du message de ${message.author}`);
-    const reportBody = encodeURIComponent(`Bonjour,\n\nJe souhaite signaler ce message sur le mur « ${wallTitle.textContent} », publié sous le pseudo ${message.author}.\n\nMotif du signalement :\n\n`);
-    note.innerHTML = `<i class="pin-dot" aria-hidden="true"></i><div class="note-text"></div><div class="note-author"></div><div class="note-footer"><button class="like-button" type="button" aria-label="Aimer le message">♡ <span></span></button><span class="note-actions"><time></time><a class="note-report" href="mailto:tresorbenig@gmail.com?subject=${reportSubject}&body=${reportBody}">Signaler</a></span></div><div class="note-reactions" aria-label="Réactions emoji"><span class="reaction-summary"></span><button class="reaction-add" type="button" aria-label="Ajouter une réaction" aria-expanded="false" aria-haspopup="true">+</button><div class="reaction-menu" hidden></div></div>`;
+    note.innerHTML = `<i class="pin-dot" aria-hidden="true"></i><div class="note-text"></div><div class="note-author"></div><div class="note-footer"><button class="like-button" type="button" aria-label="Aimer le message">♡ <span></span></button><span class="note-actions"><time></time><button class="note-report" type="button" aria-label="Signaler le message">Signaler</button></span></div><div class="note-reactions" aria-label="Réactions emoji"><span class="reaction-summary"></span><button class="reaction-add" type="button" aria-label="Ajouter une réaction" aria-expanded="false" aria-haspopup="true">+</button><div class="reaction-menu" hidden></div></div>`;
     note.querySelector('.note-text').textContent = message.text;
     note.querySelector('.note-author').textContent = `— ${message.author}`;
     note.querySelector('time').textContent = formatTime(message.ts);
@@ -135,6 +145,7 @@
         renderBoard();
       } catch (error) { composeError.textContent = error.message; like.disabled = false; }
     });
+    note.querySelector('.note-report').addEventListener('click', (event) => reportMessage(message.id, event.currentTarget));
     const reactionSummary = note.querySelector('.reaction-summary');
     reactionSummary.textContent = Object.entries(message.reactionCounts || {})
       .filter(([, count]) => Number(count) > 0)

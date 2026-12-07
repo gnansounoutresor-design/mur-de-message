@@ -1,0 +1,14 @@
+{
+  "name": "Mur de Messages",
+  "short_name": "Mur de Messages",
+  "description": "Un mur de messages public et des murs privés à partager.",
+  "lang": "fr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#c8a06a",
+  "theme_color": "#6b4a31",
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

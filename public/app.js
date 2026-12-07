@@ -11,6 +11,7 @@
   const wallRoot = document.querySelector('.wall-root');
   const themeLabel = document.getElementById('themeLabel');
   const loadOlderButton = document.getElementById('loadOlder');
+  const shareButton = document.getElementById('shareWall');
   const messagesById = new Map();
   const palette = ['note-yellow','note-mint','note-coral','note-sky','note-lav'];
   const reactionEmojis = ['❤️','😂','😮','😢','😡','👍','🎉'];
@@ -108,6 +109,12 @@
   function colorFor(id){ return palette[hashStr(id)%palette.length]; }
   function rotationFor(id){ return (hashStr(id+'r')%13)-6; }
   function escapeHtml(str){ const d=document.createElement('div'); d.textContent=str; return d.innerHTML; }
+  async function shareCurrentWall(){
+    try{
+      if(navigator.share) await navigator.share({title:'Mur de Messages',text:'Découvre le mur de messages du jour',url:window.location.href});
+      else { await navigator.clipboard.writeText(window.location.href); shareButton.textContent='Lien copié'; window.setTimeout(()=>{shareButton.textContent='Partager le mur';},1800); }
+    }catch(error){ if(error?.name !== 'AbortError') errorMsg.textContent='Copie le lien affiché dans la barre d’adresse.'; }
+  }
 
   async function fetchMessages(cursor, after){
     const params = new URLSearchParams({ date:wallDate.value, limit:'30' });
@@ -138,13 +145,21 @@
     if(!res.ok) throw new Error(await responseError(res));
     return res.json();
   }
+  async function reportMessage(id, button){
+    if(button.disabled) return;
+    button.disabled = true;
+    try{
+      const res = await fetch(`/api/messages/${encodeURIComponent(id)}/report`, { method:'POST', headers:requestHeaders({ 'Content-Type':'application/json' }), body:JSON.stringify({ reason:'other' }) });
+      if(!res.ok) throw new Error(await responseError(res));
+      button.textContent = 'Signalé';
+      button.setAttribute('aria-label', 'Message déjà signalé');
+    }catch(error){ errorMsg.textContent = error.message; button.disabled = false; }
+  }
 
   function renderNote(msg){
     const el = document.createElement('div');
     el.className = `note ${colorFor(msg.id)}`;
     el.style.setProperty('--rot', `${rotationFor(msg.id)}deg`);
-    const reportSubject = encodeURIComponent(`Signalement du message de ${msg.author}`);
-    const reportBody = encodeURIComponent(`Bonjour,\n\nJe souhaite signaler ce message du ${new Date(msg.ts).toLocaleString('fr-FR')} publié sous le pseudo ${msg.author}.\n\nMotif du signalement :\n\n`);
     el.innerHTML = `
       <div class="pin-dot"></div>
       <div class="note-text">${escapeHtml(msg.text)}</div>
@@ -155,7 +170,7 @@
         </button>
         <div class="note-actions">
           <span class="note-time">${formatTime(msg.ts)}</span>
-          <a class="note-report" href="mailto:tresorbenig@gmail.com?subject=${reportSubject}&body=${reportBody}" aria-label="Signaler le message de ${escapeHtml(msg.author)}">Signaler</a>
+          <button class="note-report" type="button" aria-label="Signaler le message de ${escapeHtml(msg.author)}">Signaler</button>
         </div>
       </div>
       <div class="note-reactions" aria-label="Réactions emoji"><span class="reaction-summary"></span><button class="reaction-add" type="button" aria-label="Ajouter une réaction" aria-expanded="false" aria-haspopup="true">+</button><div class="reaction-menu" hidden></div></div>
@@ -172,6 +187,7 @@
         renderBoard();
       }catch(error){ errorMsg.textContent = error.message; button.disabled = false; }
     });
+    el.querySelector('.note-report').addEventListener('click', (event) => reportMessage(msg.id, event.currentTarget));
     const reactionSummary = el.querySelector('.reaction-summary');
     reactionSummary.textContent = Object.entries(msg.reactionCounts || {})
       .filter(([, count]) => Number(count) > 0)
@@ -315,6 +331,7 @@
   input.addEventListener('keydown', (event) => { if(event.key === 'Enter' && (event.metaKey || event.ctrlKey)) pinBtn.click(); });
   wallDate.addEventListener('change', resetAndLoad);
   loadOlderButton.addEventListener('click', () => loadAndRender({append:true}));
+  if(shareButton) shareButton.addEventListener('click', shareCurrentWall);
 
   pinBtn.addEventListener('click', async () => {
     const text = input.value.trim();

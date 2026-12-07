@@ -34,7 +34,7 @@ Les clés de Supabase ne sont pas nécessaires en local : l’application revien
 
 Les visiteurs ne peuvent modifier ni supprimer aucun message. L’administration reste invisible depuis le mur public et n’est activée que si les trois variables suivantes existent : `ADMIN_PANEL_PATH` (chemin non devinable, par exemple `panel-` suivi de 32 octets aléatoires en hexadécimal), `ADMIN_PASSWORD` (au moins 24 caractères) et `ADMIN_SESSION_SECRET` (au moins 32 caractères). Configure-les comme variables **Secret** dans Vercel, sur Production et Preview. L’adresse privée est `https://<domaine>/<ADMIN_PANEL_PATH>`; garde-la avec le code d’accès dans un gestionnaire de mots de passe.
 
-L’admin peut modifier le texte de tout message, le retirer du mur ou le restaurer. Le retrait est réversible : le message reste dans la base et n’est plus visible publiquement. Il peut aussi examiner les demandes, suspendre ou réactiver un mur personnel et modérer ses messages. Les changements sont autorisés côté serveur uniquement après ouverture d’une session admin HTTP-only, limitée à 12 heures et protégée contre les requêtes intersites. Sans configuration admin, le panneau et ses routes n’existent pas.
+L’admin peut modifier le texte de tout message, le retirer du mur ou le restaurer. Le retrait est réversible : le message reste dans la base et n’est plus visible publiquement. Il dispose aussi d’une file de signalements (classer sans suite ou retirer), de statistiques, d’un journal d’actions et d’un filtre de mots configurable. Les changements sont autorisés côté serveur uniquement après ouverture d’une session admin HTTP-only, limitée à 12 heures et protégée contre les requêtes intersites. Sans configuration admin, le panneau et ses routes n’existent pas.
 
 ## Demandes de murs personnels
 
@@ -59,6 +59,8 @@ En production, l’application refuse de démarrer sans les deux variables Turso
 - Les visiteurs reçoivent les nouveaux messages, réactions et changements de modération en temps réel lorsque Supabase Realtime est configuré; les changements sont relus depuis Turso et le polling reste comme secours.
 - Le pseudo actif est unique dans la base, sans distinction entre majuscules et minuscules. L’identifiant secret du navigateur reste stable pour préserver les limites de réactions; le serveur n’en stocke que l’empreinte.
 - Les visiteurs peuvent aimer et poser ou remplacer une réaction emoji (😂 😮 😢 😡 👍 🎉), avec une réaction emoji active par personne et message. Le tri serveur et la pagination placent d’abord les messages ayant le total le plus élevé de « j’aime » et de réactions emoji, puis départagent par date.
+- Chaque message peut être signalé sans ouvrir un logiciel de messagerie. Les signalements arrivent dans la file privée de l’administration. Un filtre anti-spam évite aussi les doublons et les rafales de publication; les mots bloqués sont réglables par l’admin.
+- Le site est installable comme application web progressive (PWA), avec un mode hors-ligne limité à la coque de navigation. Les données et les publications restent toujours validées en ligne. Le bouton de partage utilise le partage natif du téléphone ou copie le lien.
 - Les messages sont validés sur le serveur et ne peuvent pas être modifiés ou supprimés par les visiteurs.
 
 Vider les données du navigateur crée un nouveau pseudo. Le pseudo n’est pas une identité vérifiée et ne se récupère pas sur un autre appareil : cela garde le parcours simple, sans compte visiteur.
@@ -87,11 +89,13 @@ Vider les données du navigateur crée un nouveau pseudo. Le pseudo n’est pas 
 | `POST` | `/api/messages` | Crée `{ "text": "…" }` sous le pseudo du navigateur |
 | `POST` | `/api/messages/:id/like` | Réagit au message avec `X-Visitor-Token` |
 | `POST` | `/api/messages/:id/reaction` | Ajoute, remplace ou retire une réaction emoji |
+| `POST` | `/api/messages/:id/report` | Ajoute un signalement à la file de modération |
 | `GET` | `/api/public-walls/:slug` | Renvoie le titre et l’apparence du mur public |
 | `GET` | `/api/public-walls/:slug/messages` | Charge les messages et synchronise les modifications de modération |
 | `POST` | `/api/public-walls/:slug/messages` | Publie un message sur ce mur |
 | `POST` | `/api/public-walls/:slug/messages/:id/like` | Réagit à un message de ce mur |
 | `POST` | `/api/public-walls/:slug/messages/:id/reaction` | Ajoute, remplace ou retire une réaction emoji |
+| `POST` | `/api/public-walls/:slug/messages/:id/report` | Signale un message d’un mur personnel |
 | `POST` | `/api/wall-requests` | Crée une demande avec occasion/durée et retourne le code de suivi |
 | `POST` | `/api/wall-request-status` | Consulte le statut avec le code, même après fermeture de la session; crée le mur approuvé s’il n’existe pas encore |
 | `POST` | `/api/personal-walls` | Crée ou actualise un mur approuvé avec `X-Wall-Owner-Code` |
@@ -106,6 +110,10 @@ Vider les données du navigateur crée un nouveau pseudo. Le pseudo n’est pas 
 | `PATCH` | `/<ADMIN_PANEL_PATH>/api/messages/:id` | Modifie le texte d’un message (admin seulement) |
 | `DELETE` | `/<ADMIN_PANEL_PATH>/api/messages/:id` | Retire un message du mur (admin seulement, réversible) |
 | `POST` | `/<ADMIN_PANEL_PATH>/api/messages/:id` | Restaure un message retiré (admin seulement) |
+| `GET` | `/<ADMIN_PANEL_PATH>/api/stats` | Statistiques de fréquentation et de modération (admin seulement) |
+| `GET/PATCH` | `/<ADMIN_PANEL_PATH>/api/moderation` | Lit ou met à jour le filtre de mots (admin seulement) |
+| `GET/PATCH` | `/<ADMIN_PANEL_PATH>/api/reports` | Liste et traite les signalements (admin seulement) |
+| `GET` | `/<ADMIN_PANEL_PATH>/api/audit` | Journal des actions d’administration (admin seulement) |
 
 Le serveur héberge aussi le frontend sur la même origine. Il limite la taille des requêtes et les écritures par adresse IP, et ajoute des en-têtes de sécurité.
 

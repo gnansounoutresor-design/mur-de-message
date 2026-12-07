@@ -123,6 +123,27 @@ async function initializeDatabase() {
       updated_at INTEGER NOT NULL,
       last_activity_at INTEGER NOT NULL
     )`,
+    `CREATE TABLE IF NOT EXISTS reports (
+      id TEXT PRIMARY KEY,
+      message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+      reporter_hash TEXT NOT NULL,
+      reason TEXT NOT NULL DEFAULT 'other',
+      status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'dismissed', 'actioned')),
+      created_at INTEGER NOT NULL,
+      resolved_at INTEGER
+    )`,
+    `CREATE TABLE IF NOT EXISTS moderation_settings (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      blocked_words TEXT NOT NULL DEFAULT '[]',
+      updated_at INTEGER NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS admin_audit_log (
+      id TEXT PRIMARY KEY,
+      action TEXT NOT NULL,
+      target_id TEXT,
+      metadata_json TEXT NOT NULL DEFAULT '{}',
+      created_at INTEGER NOT NULL
+    )`,
     `CREATE TABLE IF NOT EXISTS global_wall_theme (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       mode TEXT NOT NULL DEFAULT 'auto' CHECK (mode IN ('auto', 'manual')),
@@ -180,7 +201,11 @@ async function initializeDatabase() {
     'CREATE INDEX IF NOT EXISTS wall_requests_status_idx ON wall_requests(status, created_at DESC)',
     'CREATE INDEX IF NOT EXISTS personal_walls_activity_idx ON personal_walls(last_activity_at DESC)',
     'CREATE INDEX IF NOT EXISTS personal_walls_expiry_idx ON personal_walls(expires_at)',
+    'CREATE INDEX IF NOT EXISTS reports_status_idx ON reports(status, created_at DESC)',
+    'CREATE INDEX IF NOT EXISTS reports_message_idx ON reports(message_id, created_at DESC)',
+    'CREATE INDEX IF NOT EXISTS admin_audit_created_idx ON admin_audit_log(created_at DESC)',
     { sql: 'INSERT OR IGNORE INTO global_wall_theme (id, mode, theme_id, updated_at) VALUES (1, \'auto\', \'classic\', ?)', args: [Date.now()] },
+    { sql: 'INSERT OR IGNORE INTO moderation_settings (id, blocked_words, updated_at) VALUES (1, \'[]\', ?)', args: [Date.now()] },
   ], 'write');
 }
 
@@ -196,6 +221,8 @@ async function purgeExpiredData(now = Date.now()) {
     { sql: 'DELETE FROM messages WHERE ts < ?', args: [cutoff] },
     { sql: 'DELETE FROM personal_walls WHERE last_activity_at < ?', args: [cutoff] },
     { sql: 'DELETE FROM wall_requests WHERE created_at < ?', args: [cutoff] },
+    { sql: 'DELETE FROM reports WHERE created_at < ?', args: [cutoff] },
+    { sql: 'DELETE FROM admin_audit_log WHERE created_at < ?', args: [cutoff] },
     { sql: `DELETE FROM visitors
       WHERE last_seen_at < ?
         AND NOT EXISTS (SELECT 1 FROM messages WHERE messages.visitor_hash = visitors.token_hash)
@@ -396,6 +423,45 @@ const publicMessage = ({ id, author, text, likes, ts, likedByYou, reactionCounts
   id, author, text, likes, ts, likedByYou: Boolean(likedByYou), reactionCounts, myReaction,
 });
 const allowedReactions = new Set(['❤️', '😂', '😮', '😢', '😡', '👍', '🎉']);
+const allowedReportReasons = new Set(['spam', 'harassment', 'illegal', 'personal-data', 'other']);
+function normalizeBlockedWords(value) {
+  let words = value;
+  if (typeof value === 'string') {
+    try { words = JSON.parse(value); } catch { words = value.split(/[,\n]/); }
+  }
+  if (!Array.isArray(words)) return [];
+  return [...new Set(words.map((word) => String(word).trim().toLocaleLowerCase('fr-FR')).filter((word) => word.length >= 2 && word.length <= 40))].slice(0, 100);
+}
+async function getModerationSettings() {
+  const result = await db.execute('SELECT blocked_words, updated_at FROM moderation_settings WHERE id = 1');
+  const row = result.rows[0] || { blocked_words: '[]', updated_at: 0 };
+  return { blockedWords: normalizeBlockedWords(row.blocked_words), updatedAt: Number(row.updated_at || 0) };
+}
+async function validateModerationText(text) {
+  const settings = await getModerationSettings();
+  const normalized = text.toLocaleLowerCase('fr-FR');
+  const blockedWord = settings.blockedWords.find((word) => normalized.includes(word));
+  return blockedWord ? { ok: false, blockedWord } : { ok: true };
+}
+async function enforceMessagePacing(visitorHash, wallId = null, text = '') {
+  const cutoff = Date.now() - 5_000;
+  const duplicate = await db.execute({
+    sql: `SELECT id FROM messages WHERE visitor_hash = ? AND (wall_id = ? OR (wall_id IS NULL AND ? IS NULL)) AND ts >= ? AND text = ? AND deleted_at IS NULL LIMIT 1`,
+    args: [visitorHash, wallId, wallId, cutoff, text],
+  });
+  if (duplicate.rows.length) return 'Ce message vient déjà d’être publié.';
+  const recent = await db.execute({
+    sql: 'SELECT ts FROM messages WHERE visitor_hash = ? AND (wall_id = ? OR (wall_id IS NULL AND ? IS NULL)) AND ts >= ? ORDER BY ts DESC LIMIT 1',
+    args: [visitorHash, wallId, wallId, cutoff],
+  });
+  if (recent.rows.length && Date.now() - Number(recent.rows[0].ts) < 5_000) return 'Patiente quelques secondes avant de publier un autre message.';
+  return null;
+}
+async function writeAdminAudit(action, targetId, metadata = {}) {
+  try {
+    await db.execute({ sql: 'INSERT INTO admin_audit_log (id, action, target_id, metadata_json, created_at) VALUES (?, ?, ?, ?, ?)', args: [makeId(), action, targetId || null, JSON.stringify(metadata), Date.now()] });
+  } catch { /* La modération ne doit pas échouer si le journal est indisponible. */ }
+}
 async function addReactionData(rows, visitorHash) {
   if (!rows.length) return [];
   const ids = rows.map(row => row.id);
@@ -520,18 +586,25 @@ const wallRequests=document.getElementById('wallRequests'), requestStatus=docume
 const personalWalls=document.getElementById('personalWalls'), wallStatus=document.getElementById('wallStatus');
 const wallModeration=document.getElementById('wallModeration'), wallModerationTitle=document.getElementById('wallModerationTitle'), wallModerationMessages=document.getElementById('wallModerationMessages');
 let themeMode, themeSelect, themeStatus, themePreview, themePreviewNote, themeCatalog=[];
+let statsValues, statsStatus, reportsList, reportsStatus, moderationWords, moderationStatus;
 function ensureThemePanel(){
  if(document.getElementById('themeCard')) return;
+ const style=document.createElement('style');style.textContent='.stats-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}.stat{padding:14px;border:1px solid #d9cdb6;border-radius:10px;background:#fffdf7}.stat strong{display:block;font-size:25px;color:#6b4a31}.report-entry{border-top:1px solid #d9cdb6;padding:13px 0}.report-entry p{margin:4px 0}.report-entry .report-text{white-space:pre-wrap;overflow-wrap:anywhere}.report-entry.actioned,.report-entry.dismissed{opacity:.65}';document.head.append(style);
  const heading=document.querySelector('.wrap>h1'); if(heading){const hero=document.createElement('div');hero.className='admin-hero';hero.innerHTML='<div><h1>Centre de pilotage</h1><p>Modère les messages, valide les demandes et règle le thème du mur général.</p></div><span class="badge">Accès administrateur</span>';heading.replaceWith(hero)}
  const card=document.createElement('section'); card.id='themeCard'; card.className='card theme-card';
  card.innerHTML='<div class="section-title"><div><h2>Thème du mur général</h2><p class="meta">Le mode automatique suit le calendrier annuel. Tu peux forcer un thème à tout moment.</p></div><button type="button" id="refreshTheme">Actualiser</button></div><div class="theme-layout"><div class="theme-controls"><label>Mode<select id="themeMode"><option value="auto">Automatique selon la période</option><option value="manual">Forcer un thème</option></select></label><label>Thème proposé<select id="themeSelect"></select></label><p class="theme-status" id="themeStatus" role="status" aria-live="polite"></p><div class="row"><button type="button" id="saveTheme">Appliquer au mur</button></div></div><div class="theme-preview" id="themePreview"><div class="theme-preview-note" id="themePreviewNote">📌 Classique</div></div></div>';
- panel.prepend(card);
+ const statsCard=document.createElement('section');statsCard.id='statsCard';statsCard.className='card wide-card';statsCard.innerHTML='<div class="section-title"><div><h2>Vue d’ensemble</h2><p class="meta">Les chiffres utiles pour surveiller le mur.</p></div><button type="button" id="refreshStats">Actualiser</button></div><p class="status" id="statsStatus" role="status"></p><div class="stats-grid" id="statsValues"></div>';
+ const reportsCard=document.createElement('section');reportsCard.id='reportsCard';reportsCard.className='card wide-card';reportsCard.innerHTML='<div class="section-title"><div><h2>Signalements</h2><p class="meta">Examine les messages signalés par les visiteurs.</p></div><button type="button" id="refreshReports">Actualiser</button></div><p class="status" id="reportsStatus" role="status"></p><div id="reportsList"></div>';
+ const moderationCard=document.createElement('section');moderationCard.id='moderationCard';moderationCard.className='card wide-card';moderationCard.innerHTML='<div class="section-title"><div><h2>Filtre de modération</h2><p class="meta">Un mot par ligne ou séparé par des virgules. Les visiteurs ne voient jamais cette liste.</p></div><button type="button" id="saveModeration">Enregistrer</button></div><textarea id="moderationWords" placeholder="mot à bloquer\nautre terme"></textarea><p class="status" id="moderationStatus" role="status"></p>';
+ panel.prepend(card);panel.append(statsCard,reportsCard,moderationCard);
  const grid=document.createElement('div');grid.className='admin-grid';[...panel.children].filter(element=>element!==card).forEach(element=>grid.append(element));panel.append(grid);
  themeMode=document.getElementById('themeMode'); themeSelect=document.getElementById('themeSelect'); themeStatus=document.getElementById('themeStatus'); themePreview=document.getElementById('themePreview'); themePreviewNote=document.getElementById('themePreviewNote');
  themeMode.addEventListener('change',()=>{themeSelect.disabled=themeMode.value==='auto';previewTheme(themeCatalog.find(theme=>theme.id===themeSelect.value))});
  themeSelect.addEventListener('change',()=>previewTheme(themeCatalog.find(theme=>theme.id===themeSelect.value)));
  document.getElementById('refreshTheme').addEventListener('click',loadThemeSettings);
  document.getElementById('saveTheme').addEventListener('click',saveTheme);
+ statsValues=document.getElementById('statsValues');statsStatus=document.getElementById('statsStatus');reportsList=document.getElementById('reportsList');reportsStatus=document.getElementById('reportsStatus');moderationWords=document.getElementById('moderationWords');moderationStatus=document.getElementById('moderationStatus');
+ document.getElementById('refreshStats').addEventListener('click',loadStats);document.getElementById('refreshReports').addEventListener('click',loadReports);document.getElementById('saveModeration').addEventListener('click',saveModeration);
 }
 function previewTheme(theme){if(!theme||!themePreview)return;themePreview.style.backgroundColor=theme.background;themePreview.style.borderColor=theme.frame;themePreviewNote.style.backgroundColor=theme.note;themePreviewNote.style.color=theme.text;themePreviewNote.textContent=theme.icon+' '+theme.label}
 function populateThemes(themes){themeCatalog=themes||[];themeSelect.replaceChildren();themeCatalog.forEach(theme=>{const option=document.createElement('option');option.value=theme.id;option.textContent=theme.icon+' '+theme.label+' · '+theme.period;themeSelect.append(option)})}
@@ -547,7 +620,11 @@ async function loadWallMessages(id){wallModerationMessages.replaceChildren();try
 async function loadPersonalWalls(){wallStatus.textContent='Chargement des murs…';personalWalls.replaceChildren();try{const data=await request('/walls');if(!data.walls.length){wallStatus.textContent='Aucun mur personnel pour le moment.';wallModeration.hidden=true;return}wallStatus.textContent='';for(const wall of data.walls){const entry=document.createElement('article');entry.className='wall-entry';const heading=document.createElement('h3');heading.textContent=wall.title;const details=document.createElement('p');details.className='meta';details.textContent=wall.slug+' · '+(wall.status==='active'?'En ligne':'Suspendu')+' · activité '+new Date(wall.last_activity_at).toLocaleDateString('fr-FR');const controls=document.createElement('div');controls.className='row';const publicLink=document.createElement('a');publicLink.href='/w/'+encodeURIComponent(wall.slug);publicLink.target='_blank';publicLink.rel='noopener noreferrer';publicLink.textContent='Ouvrir le mur';const moderate=document.createElement('button');moderate.type='button';moderate.textContent='Modérer les messages';moderate.addEventListener('click',()=>{wallModeration.hidden=false;wallModerationTitle.textContent='Messages — '+wall.title;loadWallMessages(wall.id)});const toggle=document.createElement('button');toggle.type='button';toggle.className=wall.status==='active'?'danger':'';toggle.textContent=wall.status==='active'?'Suspendre':'Remettre en ligne';toggle.addEventListener('click',async()=>{toggle.disabled=true;try{await request('/walls/'+encodeURIComponent(wall.id),{method:'PATCH',body:JSON.stringify({status:wall.status==='active'?'suspended':'active'})});await loadPersonalWalls();wallStatus.textContent='Statut du mur mis à jour.'}catch(error){wallStatus.textContent=error.message;toggle.disabled=false}});controls.append(publicLink,moderate,toggle);entry.append(heading,details,controls);personalWalls.append(entry)}}catch(error){wallStatus.textContent=error.message}}
 async function loadWallRequests(){requestStatus.textContent='Chargement des demandes…';wallRequests.replaceChildren();try{const data=await request('/wall-requests');if(!data.requests.length){requestStatus.textContent='Aucune demande pour le moment.';return}requestStatus.textContent='';for(const item of data.requests){const entry=document.createElement('article');entry.className='request-entry';const heading=document.createElement('h3');heading.textContent=item.title;const details=document.createElement('p');details.className='meta';const occasionLabels={birthday:'Anniversaire',wedding:'Mariage ou union',family:'Famille et proches',ramadan:'Ramadan ou fête religieuse',christmas:'Noël ou fin d’année',association:'Association ou événement',school:'Classe ou équipe',other:'Autre occasion'};details.textContent=(occasionLabels[item.occasion]||'Autre occasion')+' · '+(item.duration_days||30)+' jours · '+new Date(item.created_at).toLocaleString('fr-FR')+' · '+({pending:'En attente',approved:'Approuvée',rejected:'Refusée'}[item.status]||item.status);const decision=document.createElement('p');decision.className='decision';entry.append(heading,details);if(item.status==='pending'){const controls=document.createElement('div');controls.className='row';for(const [action,label] of [['approve','Approuver'],['reject','Refuser']]){const button=document.createElement('button');button.type='button';button.textContent=label;if(action==='reject')button.className='danger';button.addEventListener('click',()=>reviewWallRequest(item.id,action,button,decision));controls.append(button)}entry.append(controls)}else{decision.textContent=item.status==='approved'?(item.wall_slug?'Mur créé automatiquement.':'Demande approuvée.'):'Cette demande a été refusée.';entry.append(decision);if(item.wall_slug){const link=document.createElement('a');link.href='/w/'+encodeURIComponent(item.wall_slug);link.textContent='Ouvrir le mur public';link.target='_blank';link.rel='noopener noreferrer';entry.append(link)}}wallRequests.append(entry)}}catch(error){requestStatus.textContent=error.message}}
 async function reviewWallRequest(id,decision,button,message){button.disabled=true;message.textContent='Enregistrement…';try{await request('/wall-requests/'+encodeURIComponent(id),{method:'PATCH',body:JSON.stringify({decision})});requestStatus.textContent=decision==='approve'?'Demande approuvée. La personne pourra continuer avec son code de suivi.':'Demande refusée.';await loadWallRequests()}catch(error){message.textContent=error.message;button.disabled=false}}
-async function checkSession(){try{const data=await request('/session');if(data.authenticated){login.hidden=true;panel.hidden=false;dateInput.value=data.today;dateInput.max=data.today;await Promise.all([loadMessages(),loadWallRequests(),loadPersonalWalls(),loadThemeSettings()])}}catch{}}
+async function loadStats(){if(!statsValues)return;statsStatus.textContent='Chargement…';try{const data=await request('/stats');const values=[['Messages aujourd’hui',data.messages.today],['Messages actifs',data.messages.total],['J’aime',data.messages.likes],['Visiteurs',data.visitors],['Murs actifs',data.activeWalls],['Demandes en attente',data.pendingRequests],['Signalements ouverts',data.openReports]];statsValues.innerHTML=values.map(([label,value])=>'<div class="stat"><span class="meta">'+escapeText(label)+'</span><strong>'+escapeText(value)+'</strong></div>').join('');statsStatus.textContent='Mis à jour à '+new Date().toLocaleTimeString('fr-FR')}catch(error){statsStatus.textContent=error.message}}
+async function loadReports(){if(!reportsList)return;reportsStatus.textContent='Chargement…';reportsList.replaceChildren();try{const data=await request('/reports');if(!data.reports.length){reportsStatus.textContent='Aucun signalement.';return}reportsStatus.textContent='';for(const item of data.reports){const entry=document.createElement('article');entry.className='report-entry '+item.status;const reasonLabels={spam:'Spam',harassment:'Harcèlement',illegal:'Contenu illégal','personal-data':'Données personnelles',other:'Autre'};entry.innerHTML='<p class="meta">'+escapeText(reasonLabels[item.reason]||item.reason)+' · '+escapeText(new Date(item.created_at).toLocaleString('fr-FR'))+' · '+escapeText(item.wall_title||'Mur général')+' · '+escapeText(item.status)+'</p><p><strong>'+escapeText(item.author)+'</strong></p><p class="report-text">'+escapeText(item.text)+'</p>';if(item.status==='open'){const controls=document.createElement('div');controls.className='row';for(const [decision,label] of [['dismiss','Classer sans suite'],['hide','Retirer le message']]){const button=document.createElement('button');button.type='button';button.textContent=label;if(decision==='hide')button.className='danger';button.addEventListener('click',async()=>{button.disabled=true;try{await request('/reports/'+encodeURIComponent(item.id),{method:'PATCH',body:JSON.stringify({decision})});await Promise.all([loadReports(),loadStats(),loadMessages()])}catch(error){reportsStatus.textContent=error.message;button.disabled=false}});controls.append(button)}entry.append(controls)}reportsList.append(entry)}}catch(error){reportsStatus.textContent=error.message}}
+async function loadModeration(){if(!moderationWords)return;try{const data=await request('/moderation');moderationWords.value=(data.blockedWords||[]).join('\n')}catch(error){moderationStatus.textContent=error.message}}
+async function saveModeration(){const button=document.getElementById('saveModeration');button.disabled=true;moderationStatus.textContent='Enregistrement…';try{const data=await request('/moderation',{method:'PATCH',body:JSON.stringify({blockedWords:moderationWords.value.split(/[\n,]/)})});moderationWords.value=(data.blockedWords||[]).join('\n');moderationStatus.textContent='Filtre enregistré.'}catch(error){moderationStatus.textContent=error.message}finally{button.disabled=false}}
+async function checkSession(){try{const data=await request('/session');if(data.authenticated){login.hidden=true;panel.hidden=false;dateInput.value=data.today;dateInput.max=data.today;await Promise.all([loadMessages(),loadWallRequests(),loadPersonalWalls(),loadThemeSettings(),loadStats(),loadReports(),loadModeration()])}}catch{}}
 login.addEventListener('submit',async event=>{event.preventDefault();status.textContent='';try{await request('/login',{method:'POST',body:JSON.stringify({password:new FormData(login).get('password')})});login.reset();await checkSession()}catch(error){status.textContent=error.message;login.reset()}});
 document.getElementById('refresh').addEventListener('click',loadMessages);document.getElementById('refreshRequests').addEventListener('click',loadWallRequests);document.getElementById('refreshWalls').addEventListener('click',loadPersonalWalls);document.getElementById('logout').addEventListener('click',async()=>{try{await request('/logout',{method:'POST'})}finally{panel.hidden=true;login.hidden=false;status.textContent='Session fermée.'}});dateInput.addEventListener('change',loadMessages);checkSession();
 </script></body></html>`;
@@ -784,6 +861,10 @@ app.post('/api/public-walls/:slug/messages', route(async (req, res) => {
   const wall = foundWall.rows[0];
   if (!wall) return res.status(404).json({ error: 'Ce mur est introuvable.' });
   if (wall.status !== 'active' || (wall.expires_at && Number(wall.expires_at) <= Date.now())) return res.status(410).json({ error: 'Ce mur est temporairement indisponible.' });
+  const pacingError = await enforceMessagePacing(visitor.token_hash, wall.id, text);
+  if (pacingError) return res.status(429).json({ error: pacingError });
+  const moderation = await validateModerationText(text);
+  if (!moderation.ok) return res.status(400).json({ error: 'Ce message contient un terme bloqué par la modération.' });
   const timestamp = Date.now();
   const message = { id: makeId(), author: visitor.pseudonym, text, ts: timestamp, visitorHash: visitor.token_hash };
   await db.batch([
@@ -1140,6 +1221,10 @@ app.post('/api/messages', route(async (req, res) => {
   const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
   if (!text) return res.status(400).json({ error: 'Écris un message avant de l’épingler.' });
   if (text.length > messageLimit) return res.status(400).json({ error: `Le message est limité à ${messageLimit} caractères.` });
+  const pacingError = await enforceMessagePacing(visitor.token_hash, null, text);
+  if (pacingError) return res.status(429).json({ error: pacingError });
+  const moderation = await validateModerationText(text);
+  if (!moderation.ok) return res.status(400).json({ error: 'Ce message contient un terme bloqué par la modération.' });
   const timestamp = Date.now();
   const message = {
     id: makeId(), author: visitor.pseudonym, text, ts: timestamp,
@@ -1201,6 +1286,39 @@ app.post('/api/messages/:id/reaction', route(async (req, res) => {
   await publishRealtimeEvent(`daily:${message.rows[0].wall_date}`);
   const data = await addReactionData([{ id: req.params.id }], visitor.token_hash);
   res.set('Cache-Control', 'no-store').json({ reactionCounts: data[0].reactionCounts, myReaction: data[0].myReaction });
+}));
+
+async function createMessageReport(req, res, { messageId, wallId = null, topic }) {
+  const visitor = await getVisitor(req, res);
+  if (!visitor) return;
+  const reason = allowedReportReasons.has(req.body?.reason) ? req.body.reason : 'other';
+  const message = await db.execute({
+    sql: 'SELECT id FROM messages WHERE id = ? AND (wall_id = ? OR (wall_id IS NULL AND ? IS NULL)) AND deleted_at IS NULL',
+    args: [messageId, wallId, wallId],
+  });
+  if (!message.rows.length) return res.status(404).json({ error: 'Message introuvable.' });
+  const existing = await db.execute({
+    sql: "SELECT id FROM reports WHERE message_id = ? AND reporter_hash = ? AND status = 'open' LIMIT 1",
+    args: [messageId, visitor.token_hash],
+  });
+  if (existing.rows.length) return res.status(200).json({ reported: true, duplicate: true });
+  const recent = await db.execute({ sql: "SELECT COUNT(*) AS count FROM reports WHERE reporter_hash = ? AND created_at >= ?", args: [visitor.token_hash, Date.now() - 60 * 60 * 1000] });
+  if (Number(recent.rows[0]?.count || 0) >= 10) return res.status(429).json({ error: 'Trop de signalements depuis cet appareil. Réessaie plus tard.' });
+  await db.execute({ sql: 'INSERT INTO reports (id, message_id, reporter_hash, reason, status, created_at) VALUES (?, ?, ?, ?, \'open\', ?)', args: [makeId(), messageId, visitor.token_hash, reason, Date.now()] });
+  if (topic) await publishRealtimeEvent(topic);
+  res.set('Cache-Control', 'no-store').json({ reported: true });
+}
+
+app.post('/api/messages/:id/report', route(async (req, res) => {
+  await createMessageReport(req, res, { messageId: req.params.id, topic: await getMessageRealtimeTopic(req.params.id) });
+}));
+
+app.post('/api/public-walls/:slug/messages/:id/report', route(async (req, res) => {
+  const wallResult = await db.execute({ sql: 'SELECT id, slug, status, expires_at FROM personal_walls WHERE slug = ?', args: [req.params.slug] });
+  const wall = wallResult.rows[0];
+  if (!wall) return res.status(404).json({ error: 'Ce mur est introuvable.' });
+  if (wall.status !== 'active' || (wall.expires_at && Number(wall.expires_at) <= Date.now())) return res.status(410).json({ error: 'Ce mur est temporairement indisponible.' });
+  await createMessageReport(req, res, { messageId: req.params.id, wallId: wall.id, topic: `wall:${wall.slug}` });
 }));
 
 function rejectAdminRequest(req, res) {
@@ -1283,6 +1401,77 @@ if (adminEnabled) {
     res.set('Cache-Control', 'no-store').json({ ...config, themes: globalThemeCatalog });
   }));
 
+  app.get(`${adminApiPath}/moderation`, route(async (req, res) => {
+    if (rejectAdminRequest(req, res)) return;
+    const settings = await getModerationSettings();
+    res.set('Cache-Control', 'no-store').json(settings);
+  }));
+
+  app.patch(`${adminApiPath}/moderation`, route(async (req, res) => {
+    if (rejectAdminRequest(req, res)) return;
+    if (!sameOriginRequest(req)) return res.status(403).json({ error: 'Requête refusée.' });
+    const blockedWords = normalizeBlockedWords(req.body?.blockedWords);
+    const now = Date.now();
+    await db.execute({ sql: 'INSERT INTO moderation_settings (id, blocked_words, updated_at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET blocked_words = excluded.blocked_words, updated_at = excluded.updated_at', args: [JSON.stringify(blockedWords), now] });
+    await writeAdminAudit('moderation.update', 'settings', { blockedWordsCount: blockedWords.length });
+    res.set('Cache-Control', 'no-store').json({ blockedWords, updatedAt: now });
+  }));
+
+  app.get(`${adminApiPath}/stats`, route(async (req, res) => {
+    if (rejectAdminRequest(req, res)) return;
+    const today = wallDateAt(Date.now());
+    const [messages, reports, requests, walls, visitors] = await Promise.all([
+      db.execute({ sql: 'SELECT COUNT(*) AS total, SUM(CASE WHEN wall_date = ? THEN 1 ELSE 0 END) AS today, COALESCE(SUM(likes), 0) AS likes FROM messages WHERE deleted_at IS NULL', args: [today] }),
+      db.execute("SELECT COUNT(*) AS open FROM reports WHERE status = 'open'"),
+      db.execute("SELECT COUNT(*) AS pending FROM wall_requests WHERE status = 'pending'"),
+      db.execute({ sql: "SELECT COUNT(*) AS active FROM personal_walls WHERE status = 'active' AND (expires_at IS NULL OR expires_at > ?)", args: [Date.now()] }),
+      db.execute('SELECT COUNT(*) AS total FROM visitors'),
+    ]);
+    res.set('Cache-Control', 'no-store').json({
+      today,
+      messages: { total: Number(messages.rows[0]?.total || 0), today: Number(messages.rows[0]?.today || 0), likes: Number(messages.rows[0]?.likes || 0) },
+      openReports: Number(reports.rows[0]?.open || 0),
+      pendingRequests: Number(requests.rows[0]?.pending || 0),
+      activeWalls: Number(walls.rows[0]?.active || 0),
+      visitors: Number(visitors.rows[0]?.total || 0),
+    });
+  }));
+
+  app.get(`${adminApiPath}/reports`, route(async (req, res) => {
+    if (rejectAdminRequest(req, res)) return;
+    const result = await db.execute({
+      sql: `SELECT r.id, r.message_id, r.reason, r.status, r.created_at, r.resolved_at,
+          m.author, m.text, m.likes, m.wall_date, m.wall_id, w.slug AS wall_slug, w.title AS wall_title
+        FROM reports r JOIN messages m ON m.id = r.message_id LEFT JOIN personal_walls w ON w.id = m.wall_id
+        ORDER BY CASE r.status WHEN 'open' THEN 0 ELSE 1 END, r.created_at DESC LIMIT 250`,
+    });
+    res.set('Cache-Control', 'no-store').json({ reports: result.rows });
+  }));
+
+  app.patch(`${adminApiPath}/reports/:id`, route(async (req, res) => {
+    if (rejectAdminRequest(req, res)) return;
+    if (!sameOriginRequest(req)) return res.status(403).json({ error: 'Requête refusée.' });
+    const decision = req.body?.decision;
+    if (!['dismiss', 'hide'].includes(decision)) return res.status(400).json({ error: 'Décision de signalement invalide.' });
+    const report = await db.execute({ sql: 'SELECT id, message_id, status FROM reports WHERE id = ?', args: [req.params.id] });
+    if (!report.rows[0]) return res.status(404).json({ error: 'Signalement introuvable.' });
+    const now = Date.now();
+    if (decision === 'hide') {
+      await db.execute({ sql: 'UPDATE messages SET deleted_at = COALESCE(deleted_at, ?), updated_at = MAX(?, updated_at + 1) WHERE id = ?', args: [now, now, report.rows[0].message_id] });
+    }
+    await db.execute({ sql: 'UPDATE reports SET status = ?, resolved_at = ? WHERE id = ?', args: [decision === 'hide' ? 'actioned' : 'dismissed', now, req.params.id] });
+    await writeAdminAudit(`report.${decision}`, report.rows[0].message_id, { reportId: req.params.id });
+    const topic = await getMessageRealtimeTopic(report.rows[0].message_id);
+    if (topic) await publishRealtimeEvent(topic);
+    res.set('Cache-Control', 'no-store').json({ updated: true, status: decision === 'hide' ? 'actioned' : 'dismissed' });
+  }));
+
+  app.get(`${adminApiPath}/audit`, route(async (req, res) => {
+    if (rejectAdminRequest(req, res)) return;
+    const result = await db.execute('SELECT id, action, target_id, metadata_json, created_at FROM admin_audit_log ORDER BY created_at DESC LIMIT 100');
+    res.set('Cache-Control', 'no-store').json({ entries: result.rows });
+  }));
+
   app.get(`${adminApiPath}/wall-requests`, route(async (req, res) => {
     if (rejectAdminRequest(req, res)) return;
     await databaseReady;
@@ -1320,6 +1509,7 @@ if (adminEnabled) {
       const approved = await db.execute({ sql: 'SELECT id, title, code_hash, duration_days, theme_id FROM wall_requests WHERE id = ?', args: [req.params.id] });
       if (approved.rows[0]) wall = await ensurePersonalWallForRequest(approved.rows[0]);
     }
+    await writeAdminAudit(`wall-request.${decision}`, req.params.id);
     res.set('Cache-Control', 'no-store').json({ reviewed: true, status: decision === 'approve' ? 'approved' : 'rejected', wallUrl: wall ? `/w/${encodeURIComponent(wall.slug)}` : null, creationUrl: decision === 'approve' ? `/create-wall.html` : null });
   }));
 
@@ -1352,6 +1542,7 @@ if (adminEnabled) {
       args: [nextStatus, Date.now(), req.params.id],
     });
     if (!result.rowsAffected) return res.status(404).json({ error: 'Mur introuvable.' });
+    await writeAdminAudit('wall.status', req.params.id, { status: nextStatus });
     await publishRealtimeEvent(`wall:${wall.rows[0].slug}`);
     res.set('Cache-Control', 'no-store').json({ updated: true, status: nextStatus });
   }));
@@ -1379,6 +1570,7 @@ if (adminEnabled) {
     if (!topic) return res.status(404).json({ error: 'Message introuvable.' });
     const result = await db.execute({ sql: 'UPDATE messages SET text = ?, updated_at = MAX(?, updated_at + 1) WHERE id = ?', args: [text, Date.now(), req.params.id] });
     if (!result.rowsAffected) return res.status(404).json({ error: 'Message introuvable.' });
+    await writeAdminAudit('message.edit', req.params.id);
     await publishRealtimeEvent(topic);
     res.set('Cache-Control', 'no-store').json({ updated: true });
   }));
@@ -1392,6 +1584,7 @@ if (adminEnabled) {
     const now = Date.now();
     const result = await db.execute({ sql: 'UPDATE messages SET deleted_at = ?, updated_at = MAX(?, updated_at + 1) WHERE id = ? AND deleted_at IS NULL', args: [now, now, req.params.id] });
     if (result.rowsAffected) await publishRealtimeEvent(topic);
+    if (result.rowsAffected) await writeAdminAudit('message.hide', req.params.id);
     res.status(204).end();
   }));
 
@@ -1403,6 +1596,7 @@ if (adminEnabled) {
     if (!topic) return res.status(404).json({ error: 'Message introuvable.' });
     const result = await db.execute({ sql: 'UPDATE messages SET deleted_at = NULL, updated_at = MAX(?, updated_at + 1) WHERE id = ? AND deleted_at IS NOT NULL', args: [Date.now(), req.params.id] });
     if (result.rowsAffected) await publishRealtimeEvent(topic);
+    if (result.rowsAffected) await writeAdminAudit('message.restore', req.params.id);
     res.status(204).end();
   }));
 }
