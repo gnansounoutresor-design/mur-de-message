@@ -120,9 +120,14 @@
   .note-like:hover{background:rgba(255,255,255,0.75);}
   .note-like:active{transform:scale(0.92);}
   .note-like.liked{color:var(--pin-red);}
-  .note-reactions{display:flex;flex-wrap:wrap;gap:4px;margin-top:7px;}
-  .reaction-chip{border:1px solid rgba(43,33,24,.12);border-radius:12px;padding:2px 5px;background:rgba(255,255,255,.48);font-size:11px;line-height:1.35;cursor:pointer;}
-  .reaction-chip:hover,.reaction-chip.selected{background:#fff;border-color:var(--pin-red);}
+  .note-reactions{position:relative;display:flex;align-items:center;gap:5px;margin-top:7px;min-height:22px;}
+  .reaction-summary{color:rgba(43,33,24,.7);font-size:11px;white-space:nowrap;}
+  .reaction-add{width:22px;height:22px;border:1px solid rgba(43,33,24,.2);border-radius:50%;padding:0;background:rgba(255,255,255,.58);color:var(--ink);font-size:17px;line-height:19px;cursor:pointer;}
+  .reaction-add:hover,.reaction-add[aria-expanded="true"]{background:#fff;border-color:var(--pin-red);color:var(--pin-red);}
+  .reaction-menu{position:absolute;bottom:27px;left:0;z-index:10;display:flex;gap:3px;padding:5px;border:1px solid rgba(43,33,24,.15);border-radius:16px;background:var(--paper-cream);box-shadow:0 5px 13px rgba(0,0,0,.25);}
+  .reaction-menu[hidden]{display:none;}
+  .reaction-chip{border:0;border-radius:50%;padding:3px;background:transparent;font-size:17px;line-height:20px;cursor:pointer;}
+  .reaction-chip:hover,.reaction-chip.selected{background:rgba(214,69,80,.16);}
   .reaction-chip:disabled{opacity:.55;cursor:wait;}
   .note-del{ font-size:11px; background:none; border:none; color:rgba(43,33,24,0.4); cursor:pointer; padding:2px 4px; }
   .note-del:hover{color:var(--pin-red);}
@@ -179,6 +184,6 @@
 </footer>
 
 <script src="/realtime.js?v=1" defer></script>
-<script src="/app.js?v=5" defer></script>
+<script src="/app.js?v=6" defer></script>
 </body>
 </html>

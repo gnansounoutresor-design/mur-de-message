@@ -11,7 +11,7 @@
   const loadOlderButton = document.getElementById('loadOlder');
   const messagesById = new Map();
   const palette = ['note-yellow','note-mint','note-coral','note-sky','note-lav'];
-  const reactionEmojis = ['😂','😮','😢','😡','👍','🎉'];
+  const reactionEmojis = ['❤️','😂','😮','😢','😡','👍','🎉'];
   let visitorToken = null;
   let nextCursor = null;
   let today = null;
@@ -137,7 +137,7 @@
           <a class="note-report" href="mailto:tresorbenig@gmail.com?subject=${reportSubject}&body=${reportBody}" aria-label="Signaler le message de ${escapeHtml(msg.author)}">Signaler</a>
         </div>
       </div>
-      <div class="note-reactions" aria-label="Réactions emoji"></div>
+      <div class="note-reactions" aria-label="Réactions emoji"><span class="reaction-summary"></span><button class="reaction-add" type="button" aria-label="Ajouter une réaction" aria-expanded="false" aria-haspopup="true">+</button><div class="reaction-menu" hidden></div></div>
     `;
 
     el.querySelector('.note-like').addEventListener('click', async (event) => {
@@ -151,7 +151,18 @@
         renderBoard();
       }catch(error){ errorMsg.textContent = error.message; button.disabled = false; }
     });
-    const reactionRow = el.querySelector('.note-reactions');
+    const reactionSummary = el.querySelector('.reaction-summary');
+    reactionSummary.textContent = Object.entries(msg.reactionCounts || {})
+      .filter(([, count]) => Number(count) > 0)
+      .map(([emoji, count]) => `${emoji} ${count}`)
+      .join(' ');
+    const reactionMenu = el.querySelector('.reaction-menu');
+    const reactionAdd = el.querySelector('.reaction-add');
+    reactionAdd.addEventListener('click', () => {
+      const open = reactionMenu.hidden;
+      reactionMenu.hidden = !open;
+      reactionAdd.setAttribute('aria-expanded', String(open));
+    });
     reactionEmojis.forEach(emoji => {
       const count = Number(msg.reactionCounts?.[emoji] || 0);
       const button = document.createElement('button');
@@ -169,7 +180,7 @@
           renderBoard();
         } catch(error) { errorMsg.textContent = error.message; button.disabled = false; }
       });
-      reactionRow.append(button);
+      reactionMenu.append(button);
     });
 
     return el;

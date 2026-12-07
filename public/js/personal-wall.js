@@ -12,7 +12,7 @@
   const loadOlderButton = document.getElementById('loadOlder');
   const shareButton = document.getElementById('shareWall');
   const messages = new Map();
-  const reactionEmojis = ['😂','😮','😢','😡','👍','🎉'];
+  const reactionEmojis = ['❤️','😂','😮','😢','😡','👍','🎉'];
   let visitorToken = '';
   let slug = '';
   let nextCursor = null;
@@ -117,7 +117,7 @@
     note.style.setProperty('--rotation', `${(hash(message.id + 'wall') % 9) - 4}deg`);
     const reportSubject = encodeURIComponent(`Signalement du message de ${message.author}`);
     const reportBody = encodeURIComponent(`Bonjour,\n\nJe souhaite signaler ce message sur le mur « ${wallTitle.textContent} », publié sous le pseudo ${message.author}.\n\nMotif du signalement :\n\n`);
-    note.innerHTML = `<i class="pin-dot" aria-hidden="true"></i><div class="note-text"></div><div class="note-author"></div><div class="note-footer"><button class="like-button" type="button" aria-label="Aimer le message">♡ <span></span></button><span class="note-actions"><time></time><a class="note-report" href="mailto:tresorbenig@gmail.com?subject=${reportSubject}&body=${reportBody}">Signaler</a></span></div><div class="note-reactions" aria-label="Réactions emoji"></div>`;
+    note.innerHTML = `<i class="pin-dot" aria-hidden="true"></i><div class="note-text"></div><div class="note-author"></div><div class="note-footer"><button class="like-button" type="button" aria-label="Aimer le message">♡ <span></span></button><span class="note-actions"><time></time><a class="note-report" href="mailto:tresorbenig@gmail.com?subject=${reportSubject}&body=${reportBody}">Signaler</a></span></div><div class="note-reactions" aria-label="Réactions emoji"><span class="reaction-summary"></span><button class="reaction-add" type="button" aria-label="Ajouter une réaction" aria-expanded="false" aria-haspopup="true">+</button><div class="reaction-menu" hidden></div></div>`;
     note.querySelector('.note-text').textContent = message.text;
     note.querySelector('.note-author').textContent = `— ${message.author}`;
     note.querySelector('time').textContent = formatTime(message.ts);
@@ -135,7 +135,18 @@
         renderBoard();
       } catch (error) { composeError.textContent = error.message; like.disabled = false; }
     });
-    const reactionRow = note.querySelector('.note-reactions');
+    const reactionSummary = note.querySelector('.reaction-summary');
+    reactionSummary.textContent = Object.entries(message.reactionCounts || {})
+      .filter(([, count]) => Number(count) > 0)
+      .map(([emoji, count]) => `${emoji} ${count}`)
+      .join(' ');
+    const reactionMenu = note.querySelector('.reaction-menu');
+    const reactionAdd = note.querySelector('.reaction-add');
+    reactionAdd.addEventListener('click', () => {
+      const open = reactionMenu.hidden;
+      reactionMenu.hidden = !open;
+      reactionAdd.setAttribute('aria-expanded', String(open));
+    });
     reactionEmojis.forEach(emoji => {
       const count = Number(message.reactionCounts?.[emoji] || 0);
       const button = document.createElement('button');
@@ -153,7 +164,7 @@
           renderBoard();
         } catch (error) { composeError.textContent = error.message; button.disabled = false; }
       });
-      reactionRow.append(button);
+      reactionMenu.append(button);
     });
     return note;
   }

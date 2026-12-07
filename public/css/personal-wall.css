@@ -67,9 +67,14 @@ h1::after { content: attr(data-decoration-icon); }
 .like-button { border: 0; border-radius: 12px; padding: 3px 8px; background: rgb(255 255 255 / 45%); color: var(--ink); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }
 .like-button:hover { background: rgb(255 255 255 / 75%); }
 .like-button.liked { color: var(--wall-pin); }
-.note-reactions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
-.reaction-chip { border: 1px solid rgb(43 33 24 / 12%); border-radius: 12px; padding: 2px 5px; background: rgb(255 255 255 / 48%); font-size: 11px; line-height: 1.35; cursor: pointer; }
-.reaction-chip:hover, .reaction-chip.selected { border-color: var(--wall-pin); background: #fff; }
+.note-reactions { position: relative; display: flex; align-items: center; gap: 5px; margin-top: 7px; min-height: 22px; }
+.reaction-summary { color: rgb(43 33 24 / 70%); font-size: 11px; white-space: nowrap; }
+.reaction-add { width: 22px; height: 22px; border: 1px solid rgb(43 33 24 / 20%); border-radius: 50%; padding: 0; background: rgb(255 255 255 / 58%); color: var(--ink); font-size: 17px; line-height: 19px; cursor: pointer; }
+.reaction-add:hover, .reaction-add[aria-expanded="true"] { border-color: var(--wall-pin); background: #fff; color: var(--wall-pin); }
+.reaction-menu { position: absolute; bottom: 27px; left: 0; z-index: 10; display: flex; gap: 3px; padding: 5px; border: 1px solid rgb(43 33 24 / 15%); border-radius: 16px; background: var(--paper); box-shadow: 0 5px 13px rgb(0 0 0 / 25%); }
+.reaction-menu[hidden] { display: none; }
+.reaction-chip { border: 0; border-radius: 50%; padding: 3px; background: transparent; font-size: 17px; line-height: 20px; cursor: pointer; }
+.reaction-chip:hover, .reaction-chip.selected { background: rgb(214 69 80 / 16%); }
 .reaction-chip:disabled { opacity: .55; cursor: wait; }
 .note-actions { display: flex; align-items: center; gap: 6px; }
 .note-report { color: rgb(43 33 24 / 58%); font-size: 10px; text-underline-offset: 2px; }
