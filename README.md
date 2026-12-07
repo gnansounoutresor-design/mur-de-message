@@ -38,7 +38,7 @@ L’admin peut modifier le texte de tout message, le retirer du mur ou le restau
 
 ## Demandes de murs personnels
 
-Le lien « Créer un mur » ouvre un formulaire sans e-mail. Le demandeur indique un nom et reçoit un code de suivi aléatoire ; le code sert aussi de clé privée pour personnaliser le mur après approbation. La base ne conserve que son empreinte. L’admin peut approuver ou refuser la demande. Après approbation, le détenteur du code crée un mur personnel, règle ses couleurs, sa typographie et son décor, puis obtient un lien public partageable. Les invités peuvent publier et réagir avec leur pseudo habituel. Seul l’admin peut modifier ou retirer les messages ; il peut suspendre un mur. Le code ne doit pas être partagé : le lien public est différent. Les demandes sont purgées après 12 mois, et un mur sans activité est supprimé après 12 mois.
+Le lien « Créer un mur » ouvre un formulaire court sans e-mail : nom, occasion et durée. Le site propose un thème adapté, puis remet un code et un lien de suivi permanent (le suivi ne dépend pas de la session ni du navigateur). L’admin peut approuver ou refuser la demande. Dès l’approbation, un mur est créé automatiquement avec le thème proposé ; le détenteur du code ouvre le lien de configuration pour ajuster le nom, les couleurs, la typographie et le décor. Il obtient ensuite un lien public partageable. Les invités peuvent publier et réagir avec leur pseudo habituel. Seul l’admin peut modifier ou retirer les messages ; il peut suspendre un mur. Le code ne doit pas être partagé : le lien public est différent. La durée choisie ferme automatiquement le mur à son échéance; les demandes sont purgées après 12 mois.
 
 ## Déployer sur Vercel
 
@@ -66,9 +66,9 @@ Vider les données du navigateur crée un nouveau pseudo. Le pseudo n’est pas 
 ### Demande d’un mur personnel
 
 - Le lien discret « Créer un mur » ouvre un formulaire sans compte ni adresse e-mail.
-- Le site affiche un code privé à conserver. Il permet de consulter la décision, puis de reprendre la personnalisation une fois la demande approuvée par l’admin.
+- Le site affiche un code privé et un lien permanent à conserver. Ils permettent de consulter la décision après fermeture de la session, puis d’ouvrir la personnalisation une fois la demande approuvée par l’admin.
 - L’administration privée affiche les demandes en attente et permet de les approuver ou de les refuser.
-- L’approbation ouvre le personnalisateur; le mur et son apparence sont ensuite enregistrés dans la base.
+- L’approbation crée automatiquement un mur avec l’apparence proposée; le lien privé ouvre ensuite le personnalisateur pour les derniers réglages.
 - Le mur créé possède un lien public `/w/<slug>` et son apparence est conservée dans Turso. Le détenteur du code peut revenir sur « Gérer mon mur » pour changer le nom ou l’apparence; les visiteurs ne reçoivent jamais ce code.
 - L’admin voit les murs créés, peut consulter et modérer leurs messages ou suspendre puis réactiver leur publication.
 - Les murs sont supprimés après 12 mois sans message, réaction ou changement de personnalisation. Les messages expirent individuellement après 12 mois.
@@ -92,8 +92,8 @@ Vider les données du navigateur crée un nouveau pseudo. Le pseudo n’est pas 
 | `POST` | `/api/public-walls/:slug/messages` | Publie un message sur ce mur |
 | `POST` | `/api/public-walls/:slug/messages/:id/like` | Réagit à un message de ce mur |
 | `POST` | `/api/public-walls/:slug/messages/:id/reaction` | Ajoute, remplace ou retire une réaction emoji |
-| `POST` | `/api/wall-requests` | Crée une demande et retourne le code de suivi |
-| `POST` | `/api/wall-request-status` | Consulte le statut en envoyant le code dans le corps de la requête |
+| `POST` | `/api/wall-requests` | Crée une demande avec occasion/durée et retourne le code de suivi |
+| `POST` | `/api/wall-request-status` | Consulte le statut avec le code, même après fermeture de la session; crée le mur approuvé s’il n’existe pas encore |
 | `POST` | `/api/personal-walls` | Crée ou actualise un mur approuvé avec `X-Wall-Owner-Code` |
 | `GET` | `/api/my-wall` | Charge les réglages du mur correspondant au code privé |
 | `PATCH` | `/api/my-wall` | Enregistre le nom et l’apparence avec le code privé |

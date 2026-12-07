@@ -12,17 +12,19 @@ h1 { margin: 0; font: 700 clamp(28px, 5vw, 38px)/1.15 Georgia, serif; }
 .request-section h2 { margin: 0 0 12px; font-size: 17px; }
 .form-stack { display: grid; justify-items: start; gap: 9px; }
 .form-stack label { font-size: 14px; font-weight: 650; }
-.form-stack input:not([type="hidden"]) { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid #b8a88c; border-radius: 7px; background: #fffdf8; color: var(--ink); font: inherit; }
+.form-stack input:not([type="hidden"]), .form-stack select { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid #b8a88c; border-radius: 7px; background: #fffdf8; color: var(--ink); font: inherit; }
 .primary-button, .secondary-button, .primary-link { display: inline-flex; align-items: center; justify-content: center; min-height: 42px; padding: 9px 14px; border: 0; border-radius: 22px; background: var(--wood); color: white; font: inherit; font-size: 14px; font-weight: 650; text-decoration: none; cursor: pointer; }
 .primary-button { background: #a62f3a; }
 .secondary-button { border-radius: 7px; }
 button:disabled { opacity: .55; cursor: wait; }
-input:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid #a62f3a; outline-offset: 2px; }
+input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid #a62f3a; outline-offset: 2px; }
 .status { min-height: 1.4em; margin: 9px 0 0; color: var(--soft); font-size: 13px; }
+.occasion-hint { margin: -2px 0 2px; color: var(--soft); font-size: 12px; }
 .code-box, .follow-result { padding: 12px; border-left: 3px solid var(--wood); background: #eee2c7; }
 .code-box p, .follow-result p { margin: 0 0 8px; font-size: 13px; }
 .code-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .code-row code { padding: 8px 10px; border-radius: 5px; background: var(--paper); font: 13px ui-monospace, monospace; overflow-wrap: anywhere; }
+.tracking-link-box { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); }.tracking-link-box p { margin-bottom: 6px; color: var(--soft); }.tracking-link-box a { overflow-wrap: anywhere; }
 .follow-section { margin-top: 12px; }
 .primary-link[hidden], [hidden] { display: none !important; }
 .honeypot { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }

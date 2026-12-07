@@ -8,8 +8,8 @@
   <meta name="referrer" content="no-referrer">
   <title>Demander un mur — Mur de Messages</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <link rel="stylesheet" href="/css/request-wall.css?v=2">
-  <script src="/js/request-wall.js?v=2" defer></script>
+  <link rel="stylesheet" href="/css/request-wall.css?v=3">
+  <script src="/js/request-wall.js?v=3" defer></script>
 </head>
 <body>
   <main class="request-page">
@@ -17,7 +17,7 @@
     <header class="page-heading">
       <p class="eyebrow">MUR PERSONNEL</p>
       <h1>Demander un mur</h1>
-      <p>Indique le nom de ton mur. Ta demande sera examinée.</p>
+      <p>Indique le nom, l’occasion et la durée. Ta demande sera examinée, puis tu pourras retrouver son suivi même après avoir fermé la page.</p>
     </header>
 
     <section class="request-section" aria-labelledby="requestTitle">
@@ -25,13 +25,19 @@
       <form id="requestForm" class="form-stack">
         <label for="requestedTitle">Nom souhaité pour le mur</label>
         <input id="requestedTitle" name="title" type="text" minlength="3" maxlength="60" autocomplete="off" placeholder="Ex. Les mots de la famille" required>
+        <label for="requestedOccasion">Occasion</label>
+        <select id="requestedOccasion" name="occasion"><option value="birthday">Anniversaire</option><option value="wedding">Mariage ou union</option><option value="family">Famille et proches</option><option value="ramadan">Ramadan ou fête religieuse</option><option value="christmas">Noël ou fin d’année</option><option value="association">Association ou événement</option><option value="school">Classe ou équipe</option><option value="other" selected>Autre occasion</option></select>
+        <p class="occasion-hint" id="occasionHint">Thème proposé : Classique</p>
+        <label for="requestedDuration">Durée souhaitée</label>
+        <select id="requestedDuration" name="durationDays"><option value="7">7 jours</option><option value="30" selected>30 jours</option><option value="90">90 jours</option><option value="365">1 an</option></select>
         <label class="honeypot" aria-hidden="true">Ne pas remplir <input name="website" type="text" tabindex="-1" autocomplete="off"></label>
         <button class="primary-button" type="submit">Envoyer la demande</button>
       </form>
       <p class="status" id="requestStatus" role="status" aria-live="polite"></p>
       <div id="newCodeBox" class="code-box" hidden>
-        <p>Voici ton code privé de suivi. Garde-le pour consulter le statut et régler ton mur après approbation. Ne le partage pas : le lien public à envoyer aux invités sera différent.</p>
+        <p>Voici ton code privé de suivi. Tu peux fermer la page : le code et le lien ci-dessous permettront de retrouver la demande plus tard, même sur un autre appareil.</p>
         <div class="code-row"><code id="newCode"></code><button id="copyCode" type="button" class="secondary-button">Copier</button></div>
+        <div id="trackingLinkBox" class="tracking-link-box" hidden><p>Lien permanent de suivi</p><div class="code-row"><a id="trackingLink" href="#">Ouvrir le suivi</a><button id="copyTrackingLink" type="button" class="secondary-button">Copier le lien</button></div></div>
       </div>
     </section>
 
