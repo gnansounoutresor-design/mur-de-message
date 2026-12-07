@@ -1,0 +1,30 @@
+:root { color-scheme: light; --ink: #2b2118; --soft: #655849; --wood: #6b4a31; --paper: #fbf6ea; --line: #d9cdb6; font-family: Inter, ui-sans-serif, system-ui, sans-serif; background: #f5f0e6; color: var(--ink); }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 24px 16px; }
+.request-page { max-width: 680px; margin: 0 auto; }
+a { color: var(--wood); text-underline-offset: 3px; }
+.back-link { font-size: 14px; }
+.page-heading { margin: 25px 0 20px; }
+.eyebrow { margin: 0 0 6px; color: var(--wood); font-size: 11px; font-weight: 700; letter-spacing: .12em; }
+h1 { margin: 0; font: 700 clamp(28px, 5vw, 38px)/1.15 Georgia, serif; }
+.page-heading > p:last-child { margin: 9px 0 0; color: var(--soft); }
+.request-section { padding: 18px 0; border-top: 1px solid var(--line); }
+.request-section h2 { margin: 0 0 12px; font-size: 17px; }
+.form-stack { display: grid; justify-items: start; gap: 9px; }
+.form-stack label { font-size: 14px; font-weight: 650; }
+.form-stack input:not([type="hidden"]) { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid #b8a88c; border-radius: 7px; background: #fffdf8; color: var(--ink); font: inherit; }
+.primary-button, .secondary-button, .primary-link { display: inline-flex; align-items: center; justify-content: center; min-height: 42px; padding: 9px 14px; border: 0; border-radius: 22px; background: var(--wood); color: white; font: inherit; font-size: 14px; font-weight: 650; text-decoration: none; cursor: pointer; }
+.primary-button { background: #a62f3a; }
+.secondary-button { border-radius: 7px; }
+button:disabled { opacity: .55; cursor: wait; }
+input:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid #a62f3a; outline-offset: 2px; }
+.status { min-height: 1.4em; margin: 9px 0 0; color: var(--soft); font-size: 13px; }
+.code-box, .follow-result { padding: 12px; border-left: 3px solid var(--wood); background: #eee2c7; }
+.code-box p, .follow-result p { margin: 0 0 8px; font-size: 13px; }
+.code-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.code-row code { padding: 8px 10px; border-radius: 5px; background: var(--paper); font: 13px ui-monospace, monospace; overflow-wrap: anywhere; }
+.follow-section { margin-top: 12px; }
+.primary-link[hidden], [hidden] { display: none !important; }
+.honeypot { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+footer { margin-top: 22px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 14px; }
+@media (max-width: 480px) { body { padding: 18px 13px; } }

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,follow">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#6b4a31">
+  <title>Mur personnel — Mur de Messages</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/css/personal-wall.css?v=1">
+  <script src="/realtime.js?v=1" defer></script>
+  <script src="/js/personal-wall.js?v=2" defer></script>
+</head>
+<body>
+  <main class="page-shell" id="wallPage">
+    <a class="back-link" href="/">← Mur de Messages</a>
+    <header class="wall-heading">
+      <p class="eyebrow">MUR PERSONNEL</p>
+      <h1 id="wallTitle">Chargement du mur…</h1>
+      <p>Un espace public pour laisser un mot, sans créer de compte.</p>
+      <button class="share-button" id="shareWall" type="button" hidden>Partager ce mur</button>
+    </header>
+
+    <section class="compose" id="compose" hidden aria-labelledby="composeTitle">
+      <h2 id="composeTitle">Laisser un message</h2>
+      <p class="compose-as">Tu publies sous <strong id="composePseudo">…</strong></p>
+      <label class="sr-only" for="messageInput">Ton message</label>
+      <textarea id="messageInput" maxlength="220" placeholder="Ton message ici…"></textarea>
+      <div class="compose-footer"><span id="charCount">0 / 220</span><button class="pin-button" id="pinMessage" type="button">Épingler au mur</button></div>
+      <p class="error" id="composeError" role="alert"></p>
+    </section>
+
+    <p class="page-status" id="wallStatus" role="status" aria-live="polite">Chargement…</p>
+    <section class="board" id="board" aria-label="Messages du mur" aria-busy="true"></section>
+    <button class="older-button" id="loadOlder" type="button" hidden>Charger les messages précédents</button>
+    <footer class="site-footer" aria-label="Informations du site">
+      <a href="/a-propos.html">À propos</a>
+      <a href="/conditions.html">Conditions d’utilisation</a>
+      <a href="/confidentialite.html">Confidentialité</a>
+      <a href="/mentions-legales.html">Mentions légales</a>
+    </footer>
+  </main>
+</body>
+</html>

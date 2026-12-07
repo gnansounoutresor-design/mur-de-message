@@ -17,11 +17,28 @@ Ouvre ensuite [http://localhost:3001](http://localhost:3001). En local, la base 
 
 Variables facultatives : `PORT` (port HTTP), `DATA_DIR` (dossier SQLite, `./data` par défaut), `DB_PATH` (chemin SQLite direct), `TRUST_PROXY=1` (un proxy inverse de confiance) et `WALL_TIME_ZONE` (fuseau qui détermine la date du mur, `Europe/Paris` par défaut). Pour utiliser Turso en local, définir aussi `TURSO_DATABASE_URL` et `TURSO_AUTH_TOKEN`.
 
+### Mises à jour en temps réel
+
+Le site utilise Supabase Realtime comme canal de notification et garde Turso comme base des messages. Après une publication, un « j’aime » ou une action de modération, le serveur envoie seulement un signal avec le mur concerné et l’heure du changement ; chaque navigateur recharge ensuite les modifications depuis Turso. Le texte et le pseudo des messages ne sont pas envoyés à Realtime. Les navigateurs utilisent un WebSocket et vérifient aussi périodiquement la base pour rattraper un événement manqué : toutes les 10 secondes si le WebSocket est connecté, ou toutes les 2 secondes si la connexion échoue.
+
+Pour activer le WebSocket :
+
+1. Dans les variables Vercel, configure `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` et `SUPABASE_SECRET_KEY`. La clé publishable peut être lue par le navigateur ; la clé secrète doit rester une variable Secret côté serveur.
+2. Exécute [`supabase/realtime-policies.sql`](supabase/realtime-policies.sql) une fois dans le SQL Editor Supabase. Cette politique n’autorise les visiteurs qu’à écouter les notifications des murs, sans droit d’en publier.
+3. Dans les réglages Supabase Realtime, désactive **Allow public access to channels** pour n’accepter que ces salons privés.
+4. Redéploie le site. `/api/realtime-config` indiquera au navigateur si le canal peut être activé.
+
+Les clés de Supabase ne sont pas nécessaires en local : l’application revient automatiquement au rafraîchissement de secours. Ne place jamais `SUPABASE_SECRET_KEY` dans le navigateur, un fichier suivi par Git ou un message de chat.
+
 ## Modération privée
 
 Les visiteurs ne peuvent modifier ni supprimer aucun message. L’administration reste invisible depuis le mur public et n’est activée que si les trois variables suivantes existent : `ADMIN_PANEL_PATH` (chemin non devinable, par exemple `panel-` suivi de 32 octets aléatoires en hexadécimal), `ADMIN_PASSWORD` (au moins 24 caractères) et `ADMIN_SESSION_SECRET` (au moins 32 caractères). Configure-les comme variables **Secret** dans Vercel, sur Production et Preview. L’adresse privée est `https://<domaine>/<ADMIN_PANEL_PATH>`; garde-la avec le code d’accès dans un gestionnaire de mots de passe.
 
-L’admin peut modifier le texte de tout message, le retirer du mur ou le restaurer. Le retrait est réversible : le message reste dans la base et n’est plus visible publiquement. Les changements sont autorisés côté serveur uniquement après ouverture d’une session admin HTTP-only, limitée à 12 heures et protégée contre les requêtes intersites. Sans configuration admin, le panneau et ses routes n’existent pas.
+L’admin peut modifier le texte de tout message, le retirer du mur ou le restaurer. Le retrait est réversible : le message reste dans la base et n’est plus visible publiquement. Il peut aussi examiner les demandes, suspendre ou réactiver un mur personnel et modérer ses messages. Les changements sont autorisés côté serveur uniquement après ouverture d’une session admin HTTP-only, limitée à 12 heures et protégée contre les requêtes intersites. Sans configuration admin, le panneau et ses routes n’existent pas.
+
+## Demandes de murs personnels
+
+Le lien « Créer un mur » ouvre un formulaire sans e-mail. Le demandeur indique un nom et reçoit un code de suivi aléatoire ; le code sert aussi de clé privée pour personnaliser le mur après approbation. La base ne conserve que son empreinte. L’admin peut approuver ou refuser la demande. Après approbation, le détenteur du code crée un mur personnel, règle ses couleurs, sa typographie et son décor, puis obtient un lien public partageable. Les invités peuvent publier et réagir avec leur pseudo habituel. Seul l’admin peut modifier ou retirer les messages ; il peut suspendre un mur. Le code ne doit pas être partagé : le lien public est différent. Les demandes sont purgées après 12 mois, et un mur sans activité est supprimé après 12 mois.
 
 ## Déployer sur Vercel
 
@@ -37,22 +54,48 @@ En production, l’application refuse de démarrer sans les deux variables Turso
 - Le serveur crée un pseudo inédit, par exemple `Renard-A13F9C`, au premier passage du navigateur. Il reste le même au rechargement et sur les murs suivants.
 - Une autre session de navigateur reçoit son propre pseudo. Aucun compte ni mot de passe n’est requis.
 - Le mur du jour s’ouvre automatiquement à minuit dans le fuseau configuré. Le sélecteur de date permet de relire une archive; les archives sont en lecture seule.
-- Tous les messages sont conservés dans la même base. Chaque chargement renvoie au plus 30 messages; le bouton « Charger les messages précédents » parcourt le reste par pages.
+- Les messages du mur quotidien et des murs personnels sont conservés dans la même base, isolés par mur. Chaque chargement renvoie au plus 30 messages, triés par nombre de réactions puis par date; le bouton « Charger les messages précédents » parcourt le reste avec un curseur sans charger tout l’historique.
+- Les visiteurs reçoivent les nouveaux messages, réactions et changements de modération en temps réel lorsque Supabase Realtime est configuré; les changements sont relus depuis Turso et le polling reste comme secours.
 - Les pseudos sont uniques dans la base, sans distinction entre majuscules et minuscules. L’identifiant secret du navigateur est conservé localement; le serveur n’en stocke que l’empreinte.
 - Les messages sont validés sur le serveur et ne peuvent pas être modifiés ou supprimés par les visiteurs. Les réactions sont limitées à une par navigateur et par message.
 
 Vider les données du navigateur crée un nouveau pseudo. Le pseudo n’est pas une identité vérifiée et ne se récupère pas sur un autre appareil : cela garde le parcours simple, sans compte visiteur.
+
+### Demande d’un mur personnel
+
+- Le lien discret « Créer un mur » ouvre un formulaire sans compte ni adresse e-mail.
+- Le site affiche un code privé à conserver. Il permet de consulter la décision, puis de reprendre la personnalisation une fois la demande approuvée par l’admin.
+- L’administration privée affiche les demandes en attente et permet de les approuver ou de les refuser.
+- L’approbation ouvre le personnalisateur; le mur et son apparence sont ensuite enregistrés dans la base.
+- Le mur créé possède un lien public `/w/<slug>` et son apparence est conservée dans Turso. Le détenteur du code peut revenir sur « Gérer mon mur » pour changer le nom ou l’apparence; les visiteurs ne reçoivent jamais ce code.
+- L’admin voit les murs créés, peut consulter et modérer leurs messages ou suspendre puis réactiver leur publication.
+- Les murs sont supprimés après 12 mois sans message, réaction ou changement de personnalisation. Les messages expirent individuellement après 12 mois.
 
 ## API
 
 | Méthode | Route | Description |
 | --- | --- | --- |
 | `GET` | `/api/health` | État du service et de la base |
+| `GET` | `/api/realtime-config` | Paramètres publics du canal temps réel (sans clé secrète) |
 | `POST` | `/api/session` | Crée ou retrouve le pseudo à partir de `X-Visitor-Token` |
 | `GET` | `/api/walls` | Date actuelle du mur et fuseau configuré |
 | `GET` | `/api/messages?date=YYYY-MM-DD&limit=30&cursor=…` | Page d’un mur, au plus 50 messages |
 | `POST` | `/api/messages` | Crée `{ "text": "…" }` sous le pseudo du navigateur |
 | `POST` | `/api/messages/:id/like` | Réagit au message avec `X-Visitor-Token` |
+| `GET` | `/api/public-walls/:slug` | Renvoie le titre et l’apparence du mur public |
+| `GET` | `/api/public-walls/:slug/messages` | Charge les messages et synchronise les modifications de modération |
+| `POST` | `/api/public-walls/:slug/messages` | Publie un message sur ce mur |
+| `POST` | `/api/public-walls/:slug/messages/:id/like` | Réagit à un message de ce mur |
+| `POST` | `/api/wall-requests` | Crée une demande et retourne le code de suivi |
+| `POST` | `/api/wall-request-status` | Consulte le statut en envoyant le code dans le corps de la requête |
+| `POST` | `/api/personal-walls` | Crée ou actualise un mur approuvé avec `X-Wall-Owner-Code` |
+| `GET` | `/api/my-wall` | Charge les réglages du mur correspondant au code privé |
+| `PATCH` | `/api/my-wall` | Enregistre le nom et l’apparence avec le code privé |
+| `GET` | `/<ADMIN_PANEL_PATH>/api/wall-requests` | Liste les demandes (admin seulement) |
+| `PATCH` | `/<ADMIN_PANEL_PATH>/api/wall-requests/:id` | Approuve ou refuse une demande (admin seulement) |
+| `GET` | `/<ADMIN_PANEL_PATH>/api/walls` | Liste les murs personnels (admin seulement) |
+| `GET` | `/<ADMIN_PANEL_PATH>/api/walls/:id/messages` | Liste les messages d’un mur personnel (admin seulement) |
+| `PATCH` | `/<ADMIN_PANEL_PATH>/api/walls/:id` | Suspend ou réactive un mur personnel (admin seulement) |
 | `GET` | `/<ADMIN_PANEL_PATH>/api/messages?date=YYYY-MM-DD` | Liste privée des messages du jour, y compris ceux retirés |
 | `PATCH` | `/<ADMIN_PANEL_PATH>/api/messages/:id` | Modifie le texte d’un message (admin seulement) |
 | `DELETE` | `/<ADMIN_PANEL_PATH>/api/messages/:id` | Retire un message du mur (admin seulement, réversible) |

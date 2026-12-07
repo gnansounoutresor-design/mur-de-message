@@ -1,0 +1,266 @@
+(() => {
+  const board = document.getElementById('board');
+  const wallTitle = document.getElementById('wallTitle');
+  const wallStatus = document.getElementById('wallStatus');
+  const compose = document.getElementById('compose');
+  const composePseudo = document.getElementById('composePseudo');
+  const input = document.getElementById('messageInput');
+  const pinButton = document.getElementById('pinMessage');
+  const charCount = document.getElementById('charCount');
+  const composeError = document.getElementById('composeError');
+  const loadOlderButton = document.getElementById('loadOlder');
+  const shareButton = document.getElementById('shareWall');
+  const messages = new Map();
+  let visitorToken = '';
+  let slug = '';
+  let nextCursor = null;
+  let changeCursor = null;
+  let loading = false;
+  let syncing = false;
+  let syncQueued = false;
+  let syncingAppearance = false;
+  let syncTimer = 0;
+  let appearanceTimer = 0;
+  let unsubscribeRealtime = null;
+
+  function visitorKey() {
+    try {
+      let token = localStorage.getItem('mur-visitor-token');
+      if (!token) { token = crypto.randomUUID(); localStorage.setItem('mur-visitor-token', token); }
+      return token;
+    } catch { return crypto.randomUUID(); }
+  }
+  function headers(extra = {}) { return { ...extra, 'X-Visitor-Token': visitorToken }; }
+  async function responseError(response) {
+    try { return (await response.json()).error || `Erreur ${response.status}`; }
+    catch { return `Erreur ${response.status}`; }
+  }
+  async function ensureSession() {
+    visitorToken = visitorKey();
+    const response = await fetch('/api/session', { method: 'POST', headers: headers() });
+    if (!response.ok) throw new Error(await responseError(response));
+    return response.json();
+  }
+  async function loadWall() {
+    const response = await fetch(`/api/public-walls/${encodeURIComponent(slug)}`, { cache: 'no-store' });
+    if (!response.ok) throw new Error(await responseError(response));
+    return response.json();
+  }
+  async function syncAppearance() {
+    if (syncingAppearance || document.visibilityState !== 'visible') return;
+    syncingAppearance = true;
+    try {
+      const wasUnavailable = compose.hidden;
+      const wall = await loadWall();
+      applyWall(wall);
+      if (wasUnavailable) await loadAndRender({ quiet: true });
+    } catch (error) {
+      if (error.message.includes('suspendu') || error.message.includes('introuvable')) {
+        compose.hidden = true;
+        shareButton.hidden = true;
+        wallStatus.textContent = error.message;
+      }
+    } finally { syncingAppearance = false; }
+  }
+  function applyWall(wall) {
+    document.title = `${wall.title} — Mur de Messages`;
+    wallTitle.textContent = wall.title;
+    board.style.setProperty('--wall-frame', wall.appearance.frame);
+    board.style.setProperty('--wall-note', wall.appearance.note);
+    board.style.setProperty('--wall-text', wall.appearance.text);
+    board.style.setProperty('--wall-pin', wall.appearance.pin);
+    board.dataset.font = wall.appearance.font;
+    board.dataset.decoration = wall.appearance.decoration;
+    board.style.backgroundColor = wall.appearance.background;
+    const icons = { winter: ' ✦', spring: ' ❀', pink: ' ♡', blue: ' ✦', autumn: ' ✿', none: '' };
+    wallTitle.dataset.decorationIcon = icons[wall.appearance.decoration] || '';
+    wallStatus.textContent = '';
+    compose.hidden = false;
+    shareButton.hidden = false;
+    composePseudo.textContent = window.wallPseudonym || '…';
+  }
+  function encodeCursor(tuple) {
+    return btoa(unescape(encodeURIComponent(JSON.stringify(tuple)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+  }
+  async function fetchMessages(cursor, after) {
+    const params = new URLSearchParams({ limit: '30' });
+    if (cursor) params.set('cursor', cursor);
+    if (after) params.set('after', after);
+    const response = await fetch(`/api/public-walls/${encodeURIComponent(slug)}/messages?${params}`, { headers: headers(), cache: 'no-store' });
+    if (!response.ok) throw new Error(await responseError(response));
+    return response.json();
+  }
+  async function likeMessage(id) {
+    const response = await fetch(`/api/public-walls/${encodeURIComponent(slug)}/messages/${encodeURIComponent(id)}/like`, { method: 'POST', headers: headers() });
+    if (!response.ok) throw new Error(await responseError(response));
+    return response.json();
+  }
+  function formatTime(ts) { return new Date(ts).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); }
+  function hash(value) { let output = 0; for (let i = 0; i < value.length; i += 1) output = (output * 31 + value.charCodeAt(i)) | 0; return Math.abs(output); }
+  function renderNote(message) {
+    const note = document.createElement('article');
+    note.className = 'note';
+    note.style.setProperty('--rotation', `${(hash(message.id + 'wall') % 9) - 4}deg`);
+    const reportSubject = encodeURIComponent(`Signalement du message de ${message.author}`);
+    const reportBody = encodeURIComponent(`Bonjour,\n\nJe souhaite signaler ce message sur le mur « ${wallTitle.textContent} », publié sous le pseudo ${message.author}.\n\nMotif du signalement :\n\n`);
+    note.innerHTML = `<i class="pin-dot" aria-hidden="true"></i><div class="note-text"></div><div class="note-author"></div><div class="note-footer"><button class="like-button" type="button" aria-label="Aimer le message">♡ <span></span></button><span class="note-actions"><time></time><a class="note-report" href="mailto:tresorbenig@gmail.com?subject=${reportSubject}&body=${reportBody}">Signaler</a></span></div>`;
+    note.querySelector('.note-text').textContent = message.text;
+    note.querySelector('.note-author').textContent = `— ${message.author}`;
+    note.querySelector('time').textContent = formatTime(message.ts);
+    note.querySelector('time').dateTime = new Date(message.ts).toISOString();
+    const like = note.querySelector('.like-button');
+    like.querySelector('span').textContent = String(message.likes);
+    if (message.likedByYou) { like.classList.add('liked'); like.disabled = true; like.firstChild.textContent = '♥ '; }
+    like.addEventListener('click', async () => {
+      if (like.disabled) return;
+      like.disabled = true;
+      try {
+        const updated = await likeMessage(message.id);
+        message.likes = updated.likes;
+        message.likedByYou = true;
+        renderBoard();
+      } catch (error) { composeError.textContent = error.message; like.disabled = false; }
+    });
+    return note;
+  }
+  function renderBoard() {
+    board.replaceChildren();
+    if (!messages.size) {
+      const empty = document.createElement('p');
+      empty.className = 'empty-board';
+      empty.textContent = 'Ce mur est encore vide. Épingle le premier message !';
+      board.append(empty);
+      return;
+    }
+    const notes = document.createElement('div');
+    notes.className = 'notes';
+    [...messages.values()].sort((a, b) => b.likes - a.likes || b.ts - a.ts || b.id.localeCompare(a.id)).forEach(message => notes.append(renderNote(message)));
+    board.append(notes);
+  }
+  async function loadAndRender({ append = false, quiet = false, incremental = false } = {}) {
+    if (loading) return;
+    loading = true;
+    loadOlderButton.disabled = true;
+    try {
+      let after = null;
+      if (incremental && messages.size) {
+        const newest = [...messages.values()].reduce((latest, item) => !latest || item.ts > latest.ts || (item.ts === latest.ts && item.id.localeCompare(latest.id) > 0) ? item : latest, null);
+        after = encodeCursor([newest.ts, newest.id]);
+      }
+      const page = await fetchMessages(append ? nextCursor : null, after);
+      page.messages.forEach(message => messages.set(message.id, message));
+      if (append || !messages.size || messages.size <= page.messages.length) nextCursor = page.nextCursor;
+      if (!changeCursor && page.changeCursor) changeCursor = page.changeCursor;
+      if (!incremental || append || page.messages.length) renderBoard();
+      board.setAttribute('aria-busy', 'false');
+      loadOlderButton.hidden = !nextCursor;
+      if (incremental && page.hasMore) window.setTimeout(() => loadAndRender({ quiet: true, incremental: true }), 0);
+    } catch (error) {
+      board.setAttribute('aria-busy', 'false');
+      if (!messages.size) {
+        const notice = document.createElement('p');
+        notice.className = 'empty-board';
+        notice.textContent = error.message;
+        board.replaceChildren(notice);
+      }
+      if (!quiet) wallStatus.textContent = error.message;
+    } finally {
+      loading = false;
+      loadOlderButton.disabled = false;
+    }
+  }
+  async function syncChanges() {
+    if (syncing) { syncQueued = true; return; }
+    if (!changeCursor || document.visibilityState !== 'visible' || compose.hidden) return;
+    syncing = true;
+    try {
+      let hasMore = true;
+      let changed = false;
+      while (hasMore) {
+        const params = new URLSearchParams({ changes: changeCursor });
+        const response = await fetch(`/api/public-walls/${encodeURIComponent(slug)}/messages?${params}`, { headers: headers(), cache: 'no-store' });
+        if (!response.ok) {
+          const message = await responseError(response);
+          if (response.status === 410) { compose.hidden = true; shareButton.hidden = true; wallStatus.textContent = message; }
+          throw new Error(message);
+        }
+        const data = await response.json();
+        for (const update of data.changes) {
+          if (update.deleted) changed = messages.delete(update.id) || changed;
+          else { messages.set(update.id, update); changed = true; }
+        }
+        changeCursor = data.nextChanges || changeCursor;
+        hasMore = data.hasMore;
+      }
+      if (changed) renderBoard();
+    } catch (error) { if (!compose.hidden) wallStatus.textContent = error.message; }
+    finally {
+      syncing = false;
+      if (syncQueued) { syncQueued = false; window.queueMicrotask(syncChanges); }
+    }
+  }
+
+  function setRealtimePolling(connected) {
+    window.clearInterval(syncTimer);
+    window.clearInterval(appearanceTimer);
+    syncTimer = window.setInterval(syncChanges, connected ? 10000 : 2000);
+    appearanceTimer = window.setInterval(syncAppearance, connected ? 30000 : 15000);
+    if (connected) { syncChanges(); syncAppearance(); }
+  }
+
+  function subscribeRealtime() {
+    if (!window.MurRealtime) { setRealtimePolling(false); return; }
+    unsubscribeRealtime = window.MurRealtime.subscribe(`wall:${slug}`, () => {
+      syncChanges();
+      syncAppearance();
+    }, setRealtimePolling);
+  }
+  document.getElementById('messageInput').addEventListener('input', () => { charCount.textContent = `${input.value.length} / 220`; });
+  input.addEventListener('keydown', event => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) pinButton.click(); });
+  pinButton.addEventListener('click', async () => {
+    const text = input.value.trim();
+    composeError.textContent = '';
+    if (!text || pinButton.disabled) return;
+    pinButton.disabled = true;
+    pinButton.textContent = 'Épinglage…';
+    try {
+      const response = await fetch(`/api/public-walls/${encodeURIComponent(slug)}/messages`, {
+        method: 'POST', headers: headers({ 'Content-Type': 'application/json' }), body: JSON.stringify({ text }),
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+      const message = await response.json();
+      messages.set(message.id, message);
+      input.value = '';
+      charCount.textContent = '0 / 220';
+      renderBoard();
+    } catch (error) { composeError.textContent = error.message; }
+    finally { pinButton.disabled = false; pinButton.textContent = 'Épingler au mur'; }
+  });
+  loadOlderButton.addEventListener('click', () => loadAndRender({ append: true }));
+  shareButton.addEventListener('click', async () => {
+    const url = window.location.href;
+    try { await navigator.clipboard.writeText(url); shareButton.textContent = 'Lien copié'; window.setTimeout(() => { shareButton.textContent = 'Partager ce mur'; }, 1800); }
+    catch { wallStatus.textContent = 'Copie le lien affiché dans la barre d’adresse.'; }
+  });
+
+  async function initialize() {
+    slug = window.location.pathname.split('/').filter(Boolean).at(-1) || '';
+    subscribeRealtime();
+    board.setAttribute('aria-busy', 'true');
+    try {
+      const [wall, session] = await Promise.all([loadWall(), ensureSession()]);
+      window.wallPseudonym = session.pseudonym;
+      applyWall(wall);
+      composePseudo.textContent = session.pseudonym;
+      await loadAndRender();
+    } catch (error) {
+      wallTitle.textContent = 'Mur indisponible';
+      wallStatus.textContent = error.message || 'Impossible de charger ce mur.';
+      board.setAttribute('aria-busy', 'false');
+      board.replaceChildren();
+    }
+  }
+  initialize();
+  setRealtimePolling(false);
+  document.addEventListener('visibilitychange', () => { syncChanges(); syncAppearance(); });
+})();

@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,follow">
+  <meta name="theme-color" content="#6b4a31">
+  <title>Créer un mur — Mur de Messages</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/css/create-wall.css?v=2">
+  <script src="/js/create-wall.js?v=2" defer></script>
+</head>
+<body>
+  <main class="creator">
+    <a class="back-link" href="/">← Retour au mur public</a>
+    <header class="creator-header">
+      <p class="eyebrow">MUR PERSONNEL</p>
+      <h1>Prépare ton mur</h1>
+      <p>Le style classique est déjà prêt. Tu peux aussi le personnaliser.</p>
+    </header>
+    <p class="save-status" id="createAccessStatus" role="status" aria-live="polite">Vérification de l’approbation…</p>
+
+    <form id="wallForm" class="creator-form" hidden>
+      <label class="field-label" for="wallTitle">Nom du mur</label>
+      <input id="wallTitle" name="title" maxlength="60" placeholder="Ex. Les mots de la famille" required>
+
+      <details class="customize">
+        <summary>Personnaliser l’apparence <span>(facultatif)</span></summary>
+        <p class="helper">Choisis chaque couleur toi-même. Rien n’est imposé : le décor saisonnier reste facultatif.</p>
+
+        <div class="appearance-grid">
+          <label class="color-field" for="wallBackground">Fond du mur
+            <input id="wallBackground" type="color" value="#c8a06a">
+          </label>
+          <label class="color-field" for="frameColor">Cadre
+            <input id="frameColor" type="color" value="#6b4a31">
+          </label>
+          <label class="color-field" for="noteColor">Papier des messages
+            <input id="noteColor" type="color" value="#f5d982">
+          </label>
+          <label class="color-field" for="textColor">Texte des messages
+            <input id="textColor" type="color" value="#2b2118">
+          </label>
+          <label class="color-field" for="pinColor">Punaises et accents
+            <input id="pinColor" type="color" value="#d64550">
+          </label>
+        </div>
+
+        <label class="field-label" for="noteFont">Écriture des messages</label>
+        <select id="noteFont">
+          <option value="handwriting">Manuscrite</option>
+          <option value="serif">Classique</option>
+          <option value="sans">Simple et nette</option>
+        </select>
+
+        <label class="field-label" for="wallDecoration">Décor saisonnier facultatif</label>
+        <select id="wallDecoration">
+          <option value="none">Aucun décor — style classique</option>
+          <option value="winter">Hiver / fêtes</option>
+          <option value="spring">Printemps / Pâques</option>
+          <option value="pink">Octobre Rose</option>
+          <option value="blue">Novembre Bleu</option>
+          <option value="autumn">Automne</option>
+        </select>
+        <button class="text-button" id="resetAppearance" type="button">Rétablir le style classique</button>
+      </details>
+
+      <section class="preview-section" aria-labelledby="previewTitle">
+        <div class="preview-heading"><h2 id="previewTitle">Aperçu</h2><span>Mis à jour en direct</span></div>
+        <div class="wall-preview" id="wallPreview">
+          <h3 id="previewWallTitle">Ton mur</h3>
+          <div class="preview-notes">
+            <div class="preview-note"><i aria-hidden="true"></i><span>Un petit mot pour les invités…</span><small>Renard-A13F9C · ♡ 3</small></div>
+            <div class="preview-note second-note"><i aria-hidden="true"></i><span>Bienvenue sur ce mur !</span><small>Colibri-71B8F2 · ♡ 1</small></div>
+          </div>
+        </div>
+        <p class="contrast-warning" id="contrastWarning" role="status" aria-live="polite" hidden>
+          <span>Cette combinaison peut être difficile à lire.</span>
+          <button id="autoContrast" type="button">Améliorer le contraste</button>
+        </p>
+      </section>
+
+      <button class="primary-button" id="saveWall" type="submit">Créer mon mur</button>
+      <p class="save-status" id="saveStatus" role="status" aria-live="polite"></p>
+    </form>
+    <section class="wall-created" id="wallCreated" hidden aria-labelledby="wallCreatedTitle">
+      <h2 id="wallCreatedTitle">Ton mur est prêt</h2>
+      <p>Voici le lien public à envoyer aux personnes que tu invites. Le code de suivi reste privé : ne le partage pas.</p>
+      <p><a id="publicWallLink" href="#"></a></p>
+      <div class="created-actions">
+        <button type="button" class="primary-button" id="copyWallLink">Copier le lien public</button>
+        <a class="manage-wall-link" href="/manage-wall.html">Gérer mon mur</a>
+      </div>
+    </section>
+    <footer><a href="/">Mur de Messages</a></footer>
+  </main>
+</body>
+</html>

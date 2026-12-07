@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,follow">
+  <meta name="theme-color" content="#6b4a31">
+  <meta name="referrer" content="no-referrer">
+  <title>Demander un mur — Mur de Messages</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/css/request-wall.css?v=2">
+  <script src="/js/request-wall.js?v=2" defer></script>
+</head>
+<body>
+  <main class="request-page">
+    <a class="back-link" href="/">← Retour au mur public</a>
+    <header class="page-heading">
+      <p class="eyebrow">MUR PERSONNEL</p>
+      <h1>Demander un mur</h1>
+      <p>Indique le nom de ton mur. Ta demande sera examinée.</p>
+    </header>
+
+    <section class="request-section" aria-labelledby="requestTitle">
+      <h2 id="requestTitle">Nouvelle demande</h2>
+      <form id="requestForm" class="form-stack">
+        <label for="requestedTitle">Nom souhaité pour le mur</label>
+        <input id="requestedTitle" name="title" type="text" minlength="3" maxlength="60" autocomplete="off" placeholder="Ex. Les mots de la famille" required>
+        <label class="honeypot" aria-hidden="true">Ne pas remplir <input name="website" type="text" tabindex="-1" autocomplete="off"></label>
+        <button class="primary-button" type="submit">Envoyer la demande</button>
+      </form>
+      <p class="status" id="requestStatus" role="status" aria-live="polite"></p>
+      <div id="newCodeBox" class="code-box" hidden>
+        <p>Voici ton code privé de suivi. Garde-le pour consulter le statut et régler ton mur après approbation. Ne le partage pas : le lien public à envoyer aux invités sera différent.</p>
+        <div class="code-row"><code id="newCode"></code><button id="copyCode" type="button" class="secondary-button">Copier</button></div>
+      </div>
+    </section>
+
+    <section class="request-section follow-section" aria-labelledby="followTitle">
+      <h2 id="followTitle">Suivre une demande</h2>
+      <form id="followForm" class="form-stack">
+        <label for="trackingInput">Code de suivi</label>
+        <input id="trackingInput" name="code" type="text" minlength="20" maxlength="100" autocomplete="off" placeholder="Colle ou saisis ton code" required>
+        <button class="secondary-button" type="submit">Consulter le statut</button>
+      </form>
+      <p class="status" id="followStatus" role="status" aria-live="polite"></p>
+      <div class="follow-result" id="followResult" hidden>
+        <p id="resultTitle"></p>
+        <a class="primary-link" id="continueLink" href="/create-wall.html" hidden>Continuer la création</a>
+        <p><a id="publicWallLink" href="#" hidden>Ouvrir le mur public</a></p>
+        <a id="manageWallLink" href="/manage-wall.html" hidden>Gérer la personnalisation</a>
+      </div>
+    </section>
+    <footer><a href="/">Mur de Messages</a></footer>
+  </main>
+</body>
+</html>

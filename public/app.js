@@ -15,6 +15,12 @@
   let nextCursor = null;
   let today = null;
   let loading = false;
+  let changeCursor = null;
+  let syncing = false;
+  let syncQueued = false;
+  let syncTimer = 0;
+  let realtimeChannel = '';
+  let unsubscribeRealtime = null;
 
   function getVisitorToken(){
     try{
@@ -131,8 +137,7 @@
         const updated = await likeMessage(msg.id);
         msg.likedByYou = true;
         msg.likes = updated.likes;
-        button.classList.add('liked');
-        button.innerHTML = `&#10084; <span class="like-count">${updated.likes}</span>`;
+        renderBoard();
       }catch(error){ errorMsg.textContent = error.message; button.disabled = false; }
     });
 
@@ -145,7 +150,7 @@
       board.innerHTML = '<div class="empty-invite">Ce mur est encore vide. Épingle le premier mot du jour !</div>';
       return;
     }
-    const messages = [...messagesById.values()].sort((a,b) => b.ts-a.ts || b.id.localeCompare(a.id));
+    const messages = [...messagesById.values()].sort((a,b) => b.likes-a.likes || b.ts-a.ts || b.id.localeCompare(a.id));
     messages.forEach((message) => board.appendChild(renderNote(message)));
   }
 
@@ -163,6 +168,7 @@
       const page = await fetchMessages(append ? nextCursor : null, after);
       for(const message of page.messages) messagesById.set(message.id, message);
       if(append || messagesById.size <= page.messages.length) nextCursor = page.nextCursor;
+      if(!changeCursor && page.changeCursor) changeCursor = page.changeCursor;
       if(!incremental || append || page.messages.length) renderBoard();
       board.setAttribute('aria-busy', 'false');
       loadOlderButton.hidden = !nextCursor;
@@ -180,15 +186,61 @@
     }
   }
 
+  async function syncChanges(){
+    if(syncing){ syncQueued = true; return; }
+    if(!changeCursor || document.visibilityState !== 'visible' || !wallDate.value) return;
+    syncing = true;
+    try{
+      let hasMore = true;
+      let changed = false;
+      while(hasMore){
+        const params = new URLSearchParams({date:wallDate.value, changes:changeCursor});
+        const res = await fetch(`/api/messages?${params}`, {headers:requestHeaders(), cache:'no-store'});
+        if(!res.ok) throw new Error(await responseError(res));
+        const data = await res.json();
+        for(const update of data.changes){
+          if(update.deleted) changed = messagesById.delete(update.id) || changed;
+          else { messagesById.set(update.id, update); changed = true; }
+        }
+        changeCursor = data.nextChanges || changeCursor;
+        hasMore = data.hasMore;
+      }
+      if(changed) renderBoard();
+    }catch(error){ errorMsg.textContent = error.message; }
+    finally{
+      syncing = false;
+      if(syncQueued){ syncQueued = false; window.queueMicrotask(syncChanges); }
+    }
+  }
+
+  function setSyncInterval(milliseconds){
+    window.clearInterval(syncTimer);
+    syncTimer = window.setInterval(syncChanges, milliseconds);
+  }
+
+  function subscribeToDate(date){
+    if(!date || realtimeChannel === `daily:${date}`) return;
+    if(unsubscribeRealtime) unsubscribeRealtime();
+    realtimeChannel = `daily:${date}`;
+    if(!window.MurRealtime){ setSyncInterval(2000); return; }
+    unsubscribeRealtime = window.MurRealtime.subscribe(realtimeChannel, syncChanges, connected => {
+      setSyncInterval(connected ? 10000 : 2000);
+      if(connected) syncChanges();
+    });
+  }
+
   async function resetAndLoad(){
     messagesById.clear();
     nextCursor = null;
+    changeCursor = null;
     board.setAttribute('aria-busy', 'true');
     board.innerHTML = '<div class="status-msg" role="status">Chargement du mur…</div>';
     loadOlderButton.hidden = true;
     document.querySelector('.wall-archive').firstChild.textContent = `Mur du ${formatWallDate(wallDate.value)} `;
     updateArchiveMode();
     await loadAndRender();
+    subscribeToDate(wallDate.value);
+    syncChanges();
   }
 
   input.addEventListener('input', () => { charCount.textContent = `${input.value.length} / 220`; });
@@ -230,11 +282,7 @@
     }
   }
   initialize();
-  window.setInterval(() => {
-    if(document.visibilityState === 'visible' && wallDate.value === today) loadAndRender({quiet:true, incremental:true});
-  }, 2000);
-  document.addEventListener('visibilitychange', () => {
-    if(document.visibilityState === 'visible' && wallDate.value === today) loadAndRender({quiet:true, incremental:true});
-  });
+  setSyncInterval(2000);
+  document.addEventListener('visibilitychange', syncChanges);
   window.setInterval(() => updateToday().catch(() => {}), 60000);
 })();
