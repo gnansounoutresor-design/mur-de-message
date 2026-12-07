@@ -8,6 +8,8 @@
   const currentPseudo = document.getElementById('currentPseudo');
   const composePseudo = document.getElementById('composePseudo');
   const archiveNotice = document.getElementById('archiveNotice');
+  const wallRoot = document.querySelector('.wall-root');
+  const themeLabel = document.getElementById('themeLabel');
   const loadOlderButton = document.getElementById('loadOlder');
   const messagesById = new Map();
   const palette = ['note-yellow','note-mint','note-coral','note-sky','note-lav'];
@@ -42,6 +44,24 @@
     catch{ return `Erreur ${res.status}`; }
   }
 
+  function applyTheme(theme){
+    if(!theme || !wallRoot) return;
+    const vars = { background:'--cork', corkDot:'--cork-dot', frame:'--wood', frameDark:'--wood-dark', frameLight:'--wood-light', note:'--note-yellow', text:'--ink', pin:'--pin-red', accent:'--paper-cream' };
+    Object.entries(vars).forEach(([key, variable]) => { if(theme[key]) wallRoot.style.setProperty(variable, theme[key]); });
+    ['--note-mint','--note-coral','--note-sky','--note-lav'].forEach(variable => wallRoot.style.setProperty(variable, theme.note || '#f5d982'));
+    wallRoot.dataset.theme = theme.id || 'classic';
+    if(themeLabel) themeLabel.textContent = `${theme.icon || '📌'} ${theme.label || 'Classique'} · ${theme.period || ''}`;
+  }
+
+  async function loadGlobalTheme(date){
+    const query = date ? `?date=${encodeURIComponent(date)}` : '';
+    const res = await fetch(`/api/walls${query}`, { cache:'no-store' });
+    if(!res.ok) throw new Error(await responseError(res));
+    const data = await res.json();
+    applyTheme(data.theme);
+    return data;
+  }
+
   async function ensureSession(){
     visitorToken = getVisitorToken();
     const res = await fetch('/api/session', { method:'POST', headers:requestHeaders() });
@@ -54,6 +74,7 @@
     const res = await fetch('/api/walls');
     if(!res.ok) throw new Error(await responseError(res));
     const info = await res.json();
+    applyTheme(info.theme);
     const wasShowingToday = !today || wallDate.value === today;
     const hadSelectedDate = Boolean(wallDate.value);
     today = info.today;
@@ -266,7 +287,10 @@
     if(unsubscribeRealtime) unsubscribeRealtime();
     realtimeChannel = `daily:${date}`;
     if(!window.MurRealtime){ setSyncInterval(2000); return; }
-    unsubscribeRealtime = window.MurRealtime.subscribe(realtimeChannel, syncChanges, connected => {
+    unsubscribeRealtime = window.MurRealtime.subscribe(realtimeChannel, () => {
+      syncChanges();
+      loadGlobalTheme(wallDate.value).catch(() => {});
+    }, connected => {
       setSyncInterval(connected ? 10000 : 2000);
       if(connected) syncChanges();
     });
@@ -281,6 +305,7 @@
     loadOlderButton.hidden = true;
     document.querySelector('.wall-archive').firstChild.textContent = `Mur du ${formatWallDate(wallDate.value)} `;
     updateArchiveMode();
+    await loadGlobalTheme(wallDate.value);
     await loadAndRender();
     subscribeToDate(wallDate.value);
     syncChanges();

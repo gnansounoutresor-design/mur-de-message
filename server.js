@@ -119,6 +119,12 @@ async function initializeDatabase() {
       updated_at INTEGER NOT NULL,
       last_activity_at INTEGER NOT NULL
     )`,
+    `CREATE TABLE IF NOT EXISTS global_wall_theme (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      mode TEXT NOT NULL DEFAULT 'auto' CHECK (mode IN ('auto', 'manual')),
+      theme_id TEXT NOT NULL DEFAULT 'classic',
+      updated_at INTEGER NOT NULL
+    )`,
   ], 'write');
 
   const columns = await db.execute('PRAGMA table_info(messages)');
@@ -162,6 +168,7 @@ async function initializeDatabase() {
     'CREATE INDEX IF NOT EXISTS reactions_message_idx ON reactions(message_id, emoji)',
     'CREATE INDEX IF NOT EXISTS wall_requests_status_idx ON wall_requests(status, created_at DESC)',
     'CREATE INDEX IF NOT EXISTS personal_walls_activity_idx ON personal_walls(last_activity_at DESC)',
+    { sql: 'INSERT OR IGNORE INTO global_wall_theme (id, mode, theme_id, updated_at) VALUES (1, \'auto\', \'classic\', ?)', args: [Date.now()] },
   ], 'write');
 }
 
@@ -235,7 +242,57 @@ const makeId = () => crypto.randomUUID();
 const isToken = (value) => typeof value === 'string' && /^[\w-]{20,100}$/.test(value);
 const defaultWallAppearance = Object.freeze({ background: '#c8a06a', frame: '#6b4a31', note: '#f5d982', text: '#2b2118', pin: '#d64550', font: 'handwriting', decoration: 'none' });
 const wallFonts = new Set(['handwriting', 'serif', 'sans']);
-const wallDecorations = new Set(['none', 'winter', 'spring', 'pink', 'blue', 'autumn']);
+const wallDecorations = new Set(['none', 'winter', 'spring', 'pink', 'blue', 'autumn', 'new-year', 'love', 'ramadan', 'earth', 'family', 'pride', 'summer', 'school', 'peace', 'halloween', 'movember', 'winter-holidays', 'christmas', 'lunar-new-year', 'diwali', 'hanukkah']);
+
+const globalThemeCatalog = Object.freeze([
+  { id: 'classic', label: 'Classique', period: 'Toute l’année', icon: '📌', background: '#c8a06a', corkDot: '#a97f4c', frame: '#6b4a31', frameDark: '#4a3222', frameLight: '#8a6242', note: '#f5d982', text: '#2b2118', pin: '#d64550', accent: '#f5d982' },
+  { id: 'new-year', label: 'Nouvelle année', period: '1–7 janvier', icon: '🎉', background: '#24405a', corkDot: '#6d9ab7', frame: '#5e432c', frameDark: '#2c2118', frameLight: '#b1884b', note: '#f4d479', text: '#2b2118', pin: '#e36a5c', accent: '#f4d479' },
+  { id: 'winter', label: 'Hiver', period: 'Janvier–février', icon: '❄️', background: '#799db7', corkDot: '#bdd5e2', frame: '#40586e', frameDark: '#263746', frameLight: '#a8c3d5', note: '#f1f6f8', text: '#24323b', pin: '#d96b68', accent: '#eaf5fb' },
+  { id: 'love', label: 'Amitié et amour', period: '1–14 février', icon: '💗', background: '#c97988', corkDot: '#e4a6b0', frame: '#763c4d', frameDark: '#3e202b', frameLight: '#b86a7b', note: '#ffe2e8', text: '#48232d', pin: '#c43d5b', accent: '#ffe2e8' },
+  { id: 'ramadan', label: 'Ramadan', period: 'Dates variables', icon: '🌙', background: '#34456d', corkDot: '#b29a52', frame: '#4b3827', frameDark: '#211b2d', frameLight: '#b58c45', note: '#f3e6b2', text: '#2b2118', pin: '#d2a84d', accent: '#f3e6b2' },
+  { id: 'spring', label: 'Printemps', period: 'Mars–avril', icon: '🌸', background: '#89af83', corkDot: '#c0d99e', frame: '#536a43', frameDark: '#2e3e29', frameLight: '#8fa96b', note: '#fff0c9', text: '#2c3824', pin: '#dc6c67', accent: '#fff0c9' },
+  { id: 'earth', label: 'Planète et santé', period: 'Avril', icon: '🌍', background: '#5f9b92', corkDot: '#a6d2b3', frame: '#315f58', frameDark: '#1e3936', frameLight: '#6fa38c', note: '#f8edbd', text: '#27342d', pin: '#d45c55', accent: '#f8edbd' },
+  { id: 'family', label: 'Famille et solidarité', period: 'Mai', icon: '🤝', background: '#d59a61', corkDot: '#efc18a', frame: '#87533a', frameDark: '#4c2d25', frameLight: '#c17d4c', note: '#fff0c9', text: '#3f2d22', pin: '#cc6255', accent: '#fff0c9' },
+  { id: 'pride', label: 'Diversité', period: 'Juin', icon: '🌈', background: '#7c84b6', corkDot: '#d6b2c7', frame: '#5a4773', frameDark: '#302640', frameLight: '#a06b87', note: '#fff1c6', text: '#352b35', pin: '#d85770', accent: '#fff1c6' },
+  { id: 'summer', label: 'Été', period: 'Juillet–août', icon: '☀️', background: '#63a7ad', corkDot: '#b5d9c9', frame: '#2e6870', frameDark: '#1c3f4b', frameLight: '#5e9b79', note: '#ffe19a', text: '#29352b', pin: '#e05d4f', accent: '#ffe19a' },
+  { id: 'school', label: 'Jeunesse et rentrée', period: 'Fin août–septembre', icon: '📚', background: '#7c9eaf', corkDot: '#b9c9bb', frame: '#4b6170', frameDark: '#293b48', frameLight: '#b07b45', note: '#f5d982', text: '#2b2118', pin: '#cc5d50', accent: '#f5d982' },
+  { id: 'peace', label: 'Paix', period: 'Septembre', icon: '🕊️', background: '#87aeba', corkDot: '#c9e0df', frame: '#527c8a', frameDark: '#2e4f5c', frameLight: '#a9c4c4', note: '#f7f1d2', text: '#28343b', pin: '#bd6d61', accent: '#f7f1d2' },
+  { id: 'pink', label: 'Octobre rose', period: '1–19 octobre', icon: '🎀', background: '#c98da5', corkDot: '#edc1ce', frame: '#814b63', frameDark: '#452a3a', frameLight: '#c17b95', note: '#ffe4ed', text: '#442736', pin: '#c5456e', accent: '#ffe4ed' },
+  { id: 'halloween', label: 'Halloween', period: '20–31 octobre', icon: '🎃', background: '#8b654e', corkDot: '#d59a58', frame: '#4c332d', frameDark: '#261b20', frameLight: '#b66a36', note: '#f5c871', text: '#34231d', pin: '#c94d47', accent: '#f5c871' },
+  { id: 'movember', label: 'Movember', period: 'Novembre', icon: '🧔', background: '#5d7891', corkDot: '#a5b9c3', frame: '#3b4d60', frameDark: '#202b39', frameLight: '#7d6650', note: '#e8d29b', text: '#2b2118', pin: '#bd6655', accent: '#e8d29b' },
+  { id: 'winter-holidays', label: 'Fêtes de fin d’année', period: '1–24 décembre', icon: '✨', background: '#496a68', corkDot: '#9ec2b1', frame: '#4b3d32', frameDark: '#28242a', frameLight: '#9c7654', note: '#f2e9c6', text: '#2d3027', pin: '#c94d4e', accent: '#f2e9c6' },
+  { id: 'christmas', label: 'Noël', period: '25–31 décembre', icon: '🎄', background: '#54785f', corkDot: '#a9c995', frame: '#633d32', frameDark: '#352525', frameLight: '#a36a43', note: '#f5d982', text: '#2b2118', pin: '#c94b4d', accent: '#f5d982' },
+  { id: 'lunar-new-year', label: 'Nouvel an lunaire', period: 'Dates variables', icon: '🏮', background: '#9b514c', corkDot: '#d98b60', frame: '#632e2c', frameDark: '#351c25', frameLight: '#c37b3e', note: '#f6d47a', text: '#38221d', pin: '#d24440', accent: '#f6d47a' },
+  { id: 'diwali', label: 'Diwali', period: 'Dates variables', icon: '🪔', background: '#8b5b38', corkDot: '#e3ad5c', frame: '#5c352a', frameDark: '#302025', frameLight: '#c4873d', note: '#f8d67d', text: '#3b241b', pin: '#d04f43', accent: '#f8d67d' },
+  { id: 'hanukkah', label: 'Hanoucca', period: 'Dates variables', icon: '🕎', background: '#537da2', corkDot: '#a8c9df', frame: '#3e5978', frameDark: '#22334a', frameLight: '#809fc2', note: '#f5edc9', text: '#28333d', pin: '#c56e5d', accent: '#f5edc9' },
+]);
+const globalThemeById = new Map(globalThemeCatalog.map((theme) => [theme.id, theme]));
+const globalThemeSchedule = [
+  ['new-year', 101, 107], ['love', 201, 214], ['winter', 108, 228], ['spring', 301, 331],
+  ['earth', 401, 430], ['family', 501, 531], ['pride', 601, 630], ['summer', 701, 831],
+  ['school', 825, 915], ['peace', 916, 930], ['pink', 1001, 1019], ['halloween', 1020, 1031],
+  ['movember', 1101, 1130], ['winter-holidays', 1201, 1224], ['christmas', 1225, 1231],
+];
+function themeDayNumber(date) { return Number(date.slice(5, 7)) * 100 + Number(date.slice(8, 10)); }
+function scheduledGlobalThemeId(date) {
+  const day = themeDayNumber(date);
+  const match = globalThemeSchedule.find(([, start, end]) => day >= start && day <= end);
+  return match ? match[0] : 'classic';
+}
+async function getGlobalThemeConfig(date) {
+  const result = await db.execute('SELECT mode, theme_id, updated_at FROM global_wall_theme WHERE id = 1');
+  const settings = result.rows[0] || { mode: 'auto', theme_id: 'classic', updated_at: 0 };
+  const selectedThemeId = settings.mode === 'manual' && globalThemeById.has(settings.theme_id)
+    ? settings.theme_id
+    : scheduledGlobalThemeId(date);
+  return {
+    mode: settings.mode === 'manual' ? 'manual' : 'auto',
+    selectedThemeId: settings.theme_id,
+    updatedAt: Number(settings.updated_at || 0),
+    scheduledThemeId: scheduledGlobalThemeId(date),
+    theme: globalThemeById.get(selectedThemeId) || globalThemeById.get('classic'),
+  };
+}
 function normalizeWallAppearance(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const appearance = {};
@@ -400,7 +457,7 @@ function adminDocument(apiBase) {
   return `<!doctype html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>Accès privé</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#221a13;color:#fbf6ea;font:16px system-ui,sans-serif;padding:24px}.wrap{max-width:900px;margin:0 auto}.card{background:#fbf6ea;color:#2b2118;border-radius:12px;padding:22px;margin:18px 0;box-shadow:0 8px 28px #0004}h1,h2,h3{margin-top:0}input,textarea,button{font:inherit}input[type=password],input[type=date],input[type=text]{padding:10px;border:1px solid #b8a88c;border-radius:8px}textarea{display:block;width:100%;min-height:86px;padding:10px;border:1px solid #c8b99e;border-radius:8px;color:#2b2118;background:#fffdf7;resize:vertical}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.row button,button{border:0;border-radius:8px;padding:9px 14px;background:#6b4a31;color:#fff;cursor:pointer}.row button.danger,button.danger{background:#a62f3a}.row button:disabled,button:disabled{opacity:.5;cursor:wait}.meta{color:#655849;font-size:13px}.deleted{opacity:.68;border-left:4px solid #a62f3a}.status{min-height:1.5em;color:#a62f3a}.empty{color:#655849}.request-entry,.wall-entry{border-top:1px solid #d9cdb6;padding:13px 0}.request-entry h3,.wall-entry h3{margin:0 0 5px;font-size:16px}.request-entry .row,.wall-entry .row{margin-top:9px}.request-entry .decision{min-height:1.3em;color:#655849;font-size:13px}.section-title{display:flex;justify-content:space-between;align-items:center;gap:12px}.wall-entry a{color:#6b4a31}.wall-moderation{margin-top:18px;padding-top:16px;border-top:1px solid #d9cdb6}
+*{box-sizing:border-box}body{margin:0;background:#221a13;color:#fbf6ea;font:16px system-ui,sans-serif;padding:24px}.wrap{max-width:900px;margin:0 auto}.card{background:#fbf6ea;color:#2b2118;border-radius:12px;padding:22px;margin:18px 0;box-shadow:0 8px 28px #0004}h1,h2,h3{margin-top:0}input,textarea,button{font:inherit}input[type=password],input[type=date],input[type=text]{padding:10px;border:1px solid #b8a88c;border-radius:8px}textarea{display:block;width:100%;min-height:86px;padding:10px;border:1px solid #c8b99e;border-radius:8px;color:#2b2118;background:#fffdf7;resize:vertical}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.row button,button{border:0;border-radius:8px;padding:9px 14px;background:#6b4a31;color:#fff;cursor:pointer}.row button.danger,button.danger{background:#a62f3a}.row button:disabled,button:disabled{opacity:.5;cursor:wait}.meta{color:#655849;font-size:13px}.deleted{opacity:.68;border-left:4px solid #a62f3a}.status{min-height:1.5em;color:#a62f3a}.empty{color:#655849}.request-entry,.wall-entry{border-top:1px solid #d9cdb6;padding:13px 0}.request-entry h3,.wall-entry h3{margin:0 0 5px;font-size:16px}.request-entry .row,.wall-entry .row{margin-top:9px}.request-entry .decision{min-height:1.3em;color:#655849;font-size:13px}.section-title{display:flex;justify-content:space-between;align-items:center;gap:12px}.wall-entry a{color:#6b4a31}.wall-moderation{margin-top:18px;padding-top:16px;border-top:1px solid #d9cdb6}.admin-hero{display:flex;justify-content:space-between;align-items:flex-end;gap:18px;margin:0 0 22px;padding:22px 24px;border:1px solid #745236;border-radius:18px;background:linear-gradient(135deg,#725034,#38291f 70%);box-shadow:0 12px 32px #0005}.admin-hero h1{margin:0 0 6px;font-size:clamp(28px,5vw,42px)}.admin-hero p{margin:0;color:#f4dfbd;max-width:650px}.admin-hero .badge{padding:7px 11px;border:1px solid #d9b56f66;border-radius:999px;color:#ffe5a3;background:#fff1}.admin-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.theme-card,.wide-card{grid-column:1/-1}.theme-layout{display:grid;grid-template-columns:minmax(0,1fr) 230px;gap:18px;align-items:stretch}.theme-controls{display:grid;gap:12px}.theme-controls label{display:grid;gap:6px;font-weight:650;color:#493426}.theme-controls select{width:100%;padding:10px;border:1px solid #b8a88c;border-radius:8px;background:#fffdf7;color:#2b2118}.theme-preview{min-height:170px;padding:18px;border:10px solid #6b4a31;border-radius:10px;background:#c8a06a;display:flex;align-items:center;justify-content:center;box-shadow:inset 0 0 35px #0003}.theme-preview-note{padding:20px 14px;min-width:150px;border-radius:2px;box-shadow:0 7px 15px #0004;text-align:center;font:700 22px Georgia,serif;transform:rotate(-2deg)}.theme-status{min-height:1.4em;margin:0;color:#655849;font-size:13px}@media(max-width:720px){.admin-grid{grid-template-columns:1fr}.theme-layout{grid-template-columns:1fr}.admin-hero{align-items:flex-start;flex-direction:column}}
 </style></head><body><main class="wrap"><h1>Accès privé</h1><p class="status" id="status" role="status"></p><form id="login"><label>Code d’accès <input name="password" type="password" autocomplete="current-password" required></label> <button>Entrer</button></form><section id="panel" hidden><section class="card" aria-labelledby="requestsTitle"><div class="section-title"><div><h2 id="requestsTitle">Demandes de création de mur</h2><p class="meta">Examine les demandes puis approuve ou refuse chacune.</p></div><button type="button" id="refreshRequests">Actualiser</button></div><p class="status" id="requestStatus" role="status" aria-live="polite"></p><div id="wallRequests" aria-live="polite"></div></section><section class="card" aria-labelledby="wallsTitle"><div class="section-title"><div><h2 id="wallsTitle">Murs personnels</h2><p class="meta">Consulte les murs, modère les messages et suspends un mur si nécessaire.</p></div><button type="button" id="refreshWalls">Actualiser</button></div><p class="status" id="wallStatus" role="status" aria-live="polite"></p><div id="personalWalls" aria-live="polite"></div><section class="wall-moderation" id="wallModeration" hidden><h3 id="wallModerationTitle"></h3><div id="wallModerationMessages" aria-live="polite"></div></section></section><section class="card"><div class="row"><label>Date du mur quotidien <input type="date" id="date"></label><button type="button" id="refresh">Actualiser</button><button type="button" id="logout">Fermer la session</button></div><div id="messages" aria-live="polite"></div></section></section></main>
 <script>
 const API=${JSON.stringify(apiBase)};
@@ -409,6 +466,24 @@ const list=document.getElementById('messages'), dateInput=document.getElementByI
 const wallRequests=document.getElementById('wallRequests'), requestStatus=document.getElementById('requestStatus');
 const personalWalls=document.getElementById('personalWalls'), wallStatus=document.getElementById('wallStatus');
 const wallModeration=document.getElementById('wallModeration'), wallModerationTitle=document.getElementById('wallModerationTitle'), wallModerationMessages=document.getElementById('wallModerationMessages');
+let themeMode, themeSelect, themeStatus, themePreview, themePreviewNote, themeCatalog=[];
+function ensureThemePanel(){
+ if(document.getElementById('themeCard')) return;
+ const heading=document.querySelector('.wrap>h1'); if(heading){const hero=document.createElement('div');hero.className='admin-hero';hero.innerHTML='<div><h1>Centre de pilotage</h1><p>Modère les messages, valide les demandes et règle le thème du mur général.</p></div><span class="badge">Accès administrateur</span>';heading.replaceWith(hero)}
+ const card=document.createElement('section'); card.id='themeCard'; card.className='card theme-card';
+ card.innerHTML='<div class="section-title"><div><h2>Thème du mur général</h2><p class="meta">Le mode automatique suit le calendrier annuel. Tu peux forcer un thème à tout moment.</p></div><button type="button" id="refreshTheme">Actualiser</button></div><div class="theme-layout"><div class="theme-controls"><label>Mode<select id="themeMode"><option value="auto">Automatique selon la période</option><option value="manual">Forcer un thème</option></select></label><label>Thème proposé<select id="themeSelect"></select></label><p class="theme-status" id="themeStatus" role="status" aria-live="polite"></p><div class="row"><button type="button" id="saveTheme">Appliquer au mur</button></div></div><div class="theme-preview" id="themePreview"><div class="theme-preview-note" id="themePreviewNote">📌 Classique</div></div></div>';
+ panel.prepend(card);
+ const grid=document.createElement('div');grid.className='admin-grid';[...panel.children].filter(element=>element!==card).forEach(element=>grid.append(element));panel.append(grid);
+ themeMode=document.getElementById('themeMode'); themeSelect=document.getElementById('themeSelect'); themeStatus=document.getElementById('themeStatus'); themePreview=document.getElementById('themePreview'); themePreviewNote=document.getElementById('themePreviewNote');
+ themeMode.addEventListener('change',()=>{themeSelect.disabled=themeMode.value==='auto';previewTheme(themeCatalog.find(theme=>theme.id===themeSelect.value))});
+ themeSelect.addEventListener('change',()=>previewTheme(themeCatalog.find(theme=>theme.id===themeSelect.value)));
+ document.getElementById('refreshTheme').addEventListener('click',loadThemeSettings);
+ document.getElementById('saveTheme').addEventListener('click',saveTheme);
+}
+function previewTheme(theme){if(!theme||!themePreview)return;themePreview.style.backgroundColor=theme.background;themePreview.style.borderColor=theme.frame;themePreviewNote.style.backgroundColor=theme.note;themePreviewNote.style.color=theme.text;themePreviewNote.textContent=theme.icon+' '+theme.label}
+function populateThemes(themes){themeCatalog=themes||[];themeSelect.replaceChildren();themeCatalog.forEach(theme=>{const option=document.createElement('option');option.value=theme.id;option.textContent=theme.icon+' '+theme.label+' · '+theme.period;themeSelect.append(option)})}
+async function loadThemeSettings(){ensureThemePanel();themeStatus.textContent='Chargement…';try{const data=await request('/theme');populateThemes(data.themes);themeMode.value=data.mode;themeSelect.value=data.mode==='manual'?data.selectedThemeId:data.scheduledThemeId;themeSelect.disabled=data.mode==='auto';previewTheme(data.theme);themeStatus.textContent=data.mode==='auto'?'Automatique : '+data.theme.label+' pour aujourd’hui.':'Thème forcé : '+data.theme.label+'.'}catch(error){themeStatus.textContent=error.message}}
+async function saveTheme(){const button=document.getElementById('saveTheme');button.disabled=true;themeStatus.textContent='Enregistrement…';try{const data=await request('/theme',{method:'PATCH',body:JSON.stringify({mode:themeMode.value,themeId:themeSelect.value})});populateThemes(data.themes);themeMode.value=data.mode;themeSelect.value=data.selectedThemeId;themeSelect.disabled=data.mode==='auto';previewTheme(data.theme);themeStatus.textContent='Thème du mur général mis à jour.'}catch(error){themeStatus.textContent=error.message}finally{button.disabled=false}}
 const escapeText=value=>String(value).replace(/[&<>"']/g, char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 async function request(path,options={}){const response=await fetch(API+path,{credentials:'same-origin',...options,headers:{...(options.headers||{}),...(options.body?{'Content-Type':'application/json'}:{})}});if(!response.ok){let message='Erreur '+response.status;try{message=(await response.json()).error||message}catch{}throw new Error(message)}return response.status===204?null:response.json()}
 function showCard(message,afterChange=loadMessages){const card=document.createElement('article');card.className='card'+(message.deleted_at?' deleted':'');card.innerHTML='<p class="meta">'+escapeText(message.author)+' · '+escapeText(new Date(message.ts).toLocaleString('fr-FR'))+' · '+escapeText(message.wall_date)+(message.deleted_at?' · retiré':'')+'</p><textarea maxlength="220" aria-label="Texte du message">'+escapeText(message.text)+'</textarea><div class="row"><button type="button" data-action="save">Enregistrer</button><button type="button" class="danger" data-action="delete">'+(message.deleted_at?'Restaurer':'Retirer du mur')+'</button></div>';
@@ -419,7 +494,7 @@ async function loadWallMessages(id){wallModerationMessages.replaceChildren();try
 async function loadPersonalWalls(){wallStatus.textContent='Chargement des murs…';personalWalls.replaceChildren();try{const data=await request('/walls');if(!data.walls.length){wallStatus.textContent='Aucun mur personnel pour le moment.';wallModeration.hidden=true;return}wallStatus.textContent='';for(const wall of data.walls){const entry=document.createElement('article');entry.className='wall-entry';const heading=document.createElement('h3');heading.textContent=wall.title;const details=document.createElement('p');details.className='meta';details.textContent=wall.slug+' · '+(wall.status==='active'?'En ligne':'Suspendu')+' · activité '+new Date(wall.last_activity_at).toLocaleDateString('fr-FR');const controls=document.createElement('div');controls.className='row';const publicLink=document.createElement('a');publicLink.href='/w/'+encodeURIComponent(wall.slug);publicLink.target='_blank';publicLink.rel='noopener noreferrer';publicLink.textContent='Ouvrir le mur';const moderate=document.createElement('button');moderate.type='button';moderate.textContent='Modérer les messages';moderate.addEventListener('click',()=>{wallModeration.hidden=false;wallModerationTitle.textContent='Messages — '+wall.title;loadWallMessages(wall.id)});const toggle=document.createElement('button');toggle.type='button';toggle.className=wall.status==='active'?'danger':'';toggle.textContent=wall.status==='active'?'Suspendre':'Remettre en ligne';toggle.addEventListener('click',async()=>{toggle.disabled=true;try{await request('/walls/'+encodeURIComponent(wall.id),{method:'PATCH',body:JSON.stringify({status:wall.status==='active'?'suspended':'active'})});await loadPersonalWalls();wallStatus.textContent='Statut du mur mis à jour.'}catch(error){wallStatus.textContent=error.message;toggle.disabled=false}});controls.append(publicLink,moderate,toggle);entry.append(heading,details,controls);personalWalls.append(entry)}}catch(error){wallStatus.textContent=error.message}}
 async function loadWallRequests(){requestStatus.textContent='Chargement des demandes…';wallRequests.replaceChildren();try{const data=await request('/wall-requests');if(!data.requests.length){requestStatus.textContent='Aucune demande pour le moment.';return}requestStatus.textContent='';for(const item of data.requests){const entry=document.createElement('article');entry.className='request-entry';const heading=document.createElement('h3');heading.textContent=item.title;const details=document.createElement('p');details.className='meta';details.textContent=new Date(item.created_at).toLocaleString('fr-FR')+' · '+({pending:'En attente',approved:'Approuvée',rejected:'Refusée'}[item.status]||item.status);const decision=document.createElement('p');decision.className='decision';entry.append(heading,details);if(item.status==='pending'){const controls=document.createElement('div');controls.className='row';for(const [action,label] of [['approve','Approuver'],['reject','Refuser']]){const button=document.createElement('button');button.type='button';button.textContent=label;if(action==='reject')button.className='danger';button.addEventListener('click',()=>reviewWallRequest(item.id,action,button,decision));controls.append(button)}entry.append(controls)}else{decision.textContent=item.status==='approved'?(item.wall_slug?'Mur créé.':'La personne peut retrouver le lien de création avec son code de suivi.'):'Cette demande a été refusée.';entry.append(decision);if(item.wall_slug){const link=document.createElement('a');link.href='/w/'+encodeURIComponent(item.wall_slug);link.textContent='Ouvrir le mur public';link.target='_blank';link.rel='noopener noreferrer';entry.append(link)}}wallRequests.append(entry)}}catch(error){requestStatus.textContent=error.message}}
 async function reviewWallRequest(id,decision,button,message){button.disabled=true;message.textContent='Enregistrement…';try{await request('/wall-requests/'+encodeURIComponent(id),{method:'PATCH',body:JSON.stringify({decision})});requestStatus.textContent=decision==='approve'?'Demande approuvée. La personne pourra continuer avec son code de suivi.':'Demande refusée.';await loadWallRequests()}catch(error){message.textContent=error.message;button.disabled=false}}
-async function checkSession(){try{const data=await request('/session');if(data.authenticated){login.hidden=true;panel.hidden=false;dateInput.value=data.today;dateInput.max=data.today;await Promise.all([loadMessages(),loadWallRequests(),loadPersonalWalls()])}}catch{}}
+async function checkSession(){try{const data=await request('/session');if(data.authenticated){login.hidden=true;panel.hidden=false;dateInput.value=data.today;dateInput.max=data.today;await Promise.all([loadMessages(),loadWallRequests(),loadPersonalWalls(),loadThemeSettings()])}}catch{}}
 login.addEventListener('submit',async event=>{event.preventDefault();status.textContent='';try{await request('/login',{method:'POST',body:JSON.stringify({password:new FormData(login).get('password')})});login.reset();await checkSession()}catch(error){status.textContent=error.message;login.reset()}});
 document.getElementById('refresh').addEventListener('click',loadMessages);document.getElementById('refreshRequests').addEventListener('click',loadWallRequests);document.getElementById('refreshWalls').addEventListener('click',loadPersonalWalls);document.getElementById('logout').addEventListener('click',async()=>{try{await request('/logout',{method:'POST'})}finally{panel.hidden=true;login.hidden=false;status.textContent='Session fermée.'}});dateInput.addEventListener('change',loadMessages);checkSession();
 </script></body></html>`;
@@ -525,9 +600,22 @@ app.post('/api/session', route(async (req, res) => {
   res.set('Cache-Control', 'no-store').json({ pseudonym: visitor.pseudonym });
 }));
 
-app.get('/api/walls', (req, res) => {
-  res.set('Cache-Control', 'no-store').json({ today: wallDateAt(Date.now()), timeZone: wallTimeZone });
-});
+app.get('/api/walls', route(async (req, res) => {
+  await databaseReady;
+  const today = wallDateAt(Date.now());
+  const date = req.query.date || today;
+  if (!isCalendarDate(date) || date > today) return res.status(400).json({ error: 'Date de mur invalide.' });
+  const themeConfig = await getGlobalThemeConfig(date);
+  res.set('Cache-Control', 'no-store').json({
+    today,
+    date,
+    timeZone: wallTimeZone,
+    theme: themeConfig.theme,
+    themeMode: themeConfig.mode,
+    selectedThemeId: themeConfig.selectedThemeId,
+    scheduledThemeId: themeConfig.scheduledThemeId,
+  });
+}));
 
 app.get('/api/public-walls/:slug', route(async (req, res) => {
   const result = await db.execute({
@@ -1091,6 +1179,33 @@ if (adminEnabled) {
       'Set-Cookie': `${adminCookieName}=; HttpOnly; SameSite=Strict; Path=${adminPanelPath}; Max-Age=0${secure}`,
     }).status(204).end();
   });
+
+  app.get(`${adminApiPath}/theme`, route(async (req, res) => {
+    if (rejectAdminRequest(req, res)) return;
+    await databaseReady;
+    const today = wallDateAt(Date.now());
+    const config = await getGlobalThemeConfig(today);
+    res.set('Cache-Control', 'no-store').json({ ...config, themes: globalThemeCatalog });
+  }));
+
+  app.patch(`${adminApiPath}/theme`, route(async (req, res) => {
+    if (rejectAdminRequest(req, res)) return;
+    if (!sameOriginRequest(req)) return res.status(403).json({ error: 'Requête refusée.' });
+    await databaseReady;
+    const mode = req.body?.mode;
+    const themeId = typeof req.body?.themeId === 'string' ? req.body.themeId : '';
+    if (!['auto', 'manual'].includes(mode)) return res.status(400).json({ error: 'Mode de thème invalide.' });
+    if (mode === 'manual' && !globalThemeById.has(themeId)) return res.status(400).json({ error: 'Thème inconnu.' });
+    const now = Date.now();
+    await db.execute({
+      sql: 'INSERT INTO global_wall_theme (id, mode, theme_id, updated_at) VALUES (1, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET mode = excluded.mode, theme_id = excluded.theme_id, updated_at = excluded.updated_at',
+      args: [mode, mode === 'manual' ? themeId : 'classic', now],
+    });
+    const topic = `daily:${wallDateAt(now)}`;
+    await publishRealtimeEvent(topic);
+    const config = await getGlobalThemeConfig(wallDateAt(now));
+    res.set('Cache-Control', 'no-store').json({ ...config, themes: globalThemeCatalog });
+  }));
 
   app.get(`${adminApiPath}/wall-requests`, route(async (req, res) => {
     if (rejectAdminRequest(req, res)) return;

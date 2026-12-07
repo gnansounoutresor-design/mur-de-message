@@ -54,6 +54,7 @@ En production, l’application refuse de démarrer sans les deux variables Turso
 - Le serveur attribue un pseudo aléatoire unique au navigateur, puis le renouvelle à chaque rechargement et après chaque publication réussie. Chaque message conserve le pseudo utilisé au moment de son envoi.
 - Une autre session de navigateur reçoit son propre pseudo. Aucun compte ni mot de passe n’est requis.
 - Le mur du jour s’ouvre automatiquement à minuit dans le fuseau configuré. Le sélecteur de date permet de relire une archive; les archives sont en lecture seule.
+- Le mur général applique automatiquement un thème de saison ou de fête (hiver, Ramadan, printemps, Octobre rose, Halloween, Movember, Noël, etc.). L’admin peut repasser en automatique ou forcer l’un des thèmes depuis son panneau privé; la mise à jour est propagée au mur ouvert.
 - Les messages du mur quotidien et des murs personnels sont conservés dans la même base, isolés par mur. Chaque chargement renvoie au plus 30 messages, triés par nombre de réactions puis par date; le bouton « Charger les messages précédents » parcourt le reste avec un curseur sans charger tout l’historique.
 - Les visiteurs reçoivent les nouveaux messages, réactions et changements de modération en temps réel lorsque Supabase Realtime est configuré; les changements sont relus depuis Turso et le polling reste comme secours.
 - Le pseudo actif est unique dans la base, sans distinction entre majuscules et minuscules. L’identifiant secret du navigateur reste stable pour préserver les limites de réactions; le serveur n’en stocke que l’empreinte.
@@ -80,6 +81,8 @@ Vider les données du navigateur crée un nouveau pseudo. Le pseudo n’est pas 
 | `GET` | `/api/realtime-config` | Paramètres publics du canal temps réel (sans clé secrète) |
 | `POST` | `/api/session` | Crée ou retrouve le pseudo à partir de `X-Visitor-Token` |
 | `GET` | `/api/walls` | Date actuelle du mur et fuseau configuré |
+| `GET` | `/<ADMIN_PANEL_PATH>/api/theme` | Catalogue et réglage du thème du mur général (admin seulement) |
+| `PATCH` | `/<ADMIN_PANEL_PATH>/api/theme` | Active le mode automatique ou force un thème (admin seulement) |
 | `GET` | `/api/messages?date=YYYY-MM-DD&limit=30&cursor=…` | Page d’un mur, au plus 50 messages |
 | `POST` | `/api/messages` | Crée `{ "text": "…" }` sous le pseudo du navigateur |
 | `POST` | `/api/messages/:id/like` | Réagit au message avec `X-Visitor-Token` |

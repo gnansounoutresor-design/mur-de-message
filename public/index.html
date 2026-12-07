@@ -45,6 +45,7 @@
     transform:rotate(-2deg); border-radius:2px; box-shadow:0 6px 14px rgba(0,0,0,0.35); margin:0;
   }
   .header-tape p{ font-size:13px; letter-spacing:.04em; color:#f1e4c8; margin:12px 0 0; opacity:.85; }
+  .header-tape .theme-label{display:inline-flex;align-items:center;gap:6px;margin:8px 0 0;padding:5px 10px;border:1px solid rgba(255,255,255,.22);border-radius:999px;background:rgba(43,33,24,.45);font-size:12px;color:#fff0c9;opacity:.95;}
   .header-tape .api-tag{ font-size:11px; color:#f1e4c8; opacity:.55; margin-top:4px; }
   .wall-controls{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:16px;padding:10px 20px 20px;color:#fbf6ea;font-size:13px;}
   .wall-identity,.wall-archive{display:flex;align-items:center;gap:9px;background:rgba(43,33,24,.72);padding:9px 13px;border-radius:20px;}
@@ -109,6 +110,7 @@
     box-shadow:0 2px 3px rgba(0,0,0,0.5);
   }
   .note-text{ font-family:'Caveat',cursive; font-size:20px; line-height:1.22; color:var(--ink); word-break:break-word; white-space:pre-wrap; }
+  .note.note-yellow{background:var(--note-yellow);}.note.note-mint{background:var(--note-mint);}.note.note-coral{background:var(--note-coral);}.note.note-sky{background:var(--note-sky);}.note.note-lav{background:var(--note-lav);}
   .note-author{ font-family:'Caveat',cursive; font-weight:700; font-size:15px; color:rgba(43,33,24,0.65); margin-top:6px; text-align:right; }
   .note-footer{ display:flex; justify-content:space-between; align-items:center; margin-top:8px; }
   .note-time{ font-size:10px; color:rgba(43,33,24,0.55); }
@@ -148,6 +150,7 @@
   <div class="header-tape">
     <h1>Mur de Messages</h1>
     <p>Un mur collaboratif : laisse un mot du jour sous un pseudo aléatoire et retrouve les messages des jours précédents.</p>
+    <p class="theme-label" id="themeLabel" aria-live="polite">📌 Classique</p>
   </div>
 
   <section class="wall-controls" aria-label="Identité et archives du mur">

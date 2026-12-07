@@ -79,7 +79,7 @@
     board.style.setProperty('--wall-pin', wall.appearance.pin);
     board.dataset.font = wall.appearance.font;
     pageShell.dataset.decoration = wall.appearance.decoration;
-    const icons = { winter: ' ✦', spring: ' ❀', pink: ' ♡', blue: ' ✦', autumn: ' ✿', none: '' };
+    const icons = { winter: ' ✦', spring: ' ❀', pink: ' ♡', blue: ' ✦', autumn: ' ✿', 'new-year': ' 🎉', love: ' 💗', ramadan: ' 🌙', earth: ' 🌍', family: ' 🤝', pride: ' 🌈', summer: ' ☀️', school: ' 📚', peace: ' 🕊️', halloween: ' 🎃', movember: ' 🧔', 'winter-holidays': ' ✨', christmas: ' 🎄', 'lunar-new-year': ' 🏮', diwali: ' 🪔', hanukkah: ' 🕎', none: '' };
     wallTitle.dataset.decorationIcon = icons[wall.appearance.decoration] || '';
     wallStatus.textContent = '';
     compose.hidden = false;

@@ -61,7 +61,7 @@
       if (draft.appearance && typeof draft.appearance === 'object') {
         for (const [name, input] of Object.entries(inputs)) {
           const value = draft.appearance[name];
-          if (name === 'decoration' && ['none', 'winter', 'spring', 'pink', 'blue', 'autumn'].includes(value)) input.value = value;
+          if (name === 'decoration' && ['none', 'winter', 'spring', 'pink', 'blue', 'autumn', 'new-year', 'love', 'ramadan', 'earth', 'family', 'pride', 'summer', 'school', 'peace', 'halloween', 'movember', 'winter-holidays', 'christmas', 'lunar-new-year', 'diwali', 'hanukkah'].includes(value)) input.value = value;
           else if (name === 'font' && ['handwriting', 'serif', 'sans'].includes(value)) input.value = value;
           else if (!['decoration', 'font'].includes(name) && validColor(value)) input.value = value;
         }
@@ -72,7 +72,7 @@
     title.value = wall.title;
     previewTitle.textContent = wall.title;
     for (const [name, input] of Object.entries(inputs)) {
-      if (name === 'decoration' && ['none', 'winter', 'spring', 'pink', 'blue', 'autumn'].includes(wall.appearance[name])) input.value = wall.appearance[name];
+      if (name === 'decoration' && ['none', 'winter', 'spring', 'pink', 'blue', 'autumn', 'new-year', 'love', 'ramadan', 'earth', 'family', 'pride', 'summer', 'school', 'peace', 'halloween', 'movember', 'winter-holidays', 'christmas', 'lunar-new-year', 'diwali', 'hanukkah'].includes(wall.appearance[name])) input.value = wall.appearance[name];
       else if (name === 'font' && ['handwriting', 'serif', 'sans'].includes(wall.appearance[name])) input.value = wall.appearance[name];
       else if (!['decoration', 'font'].includes(name) && validColor(wall.appearance[name])) input.value = wall.appearance[name];
     }
