@@ -22,7 +22,7 @@
 
   function remove(url) { write(read().filter(item => item.url !== url)); }
   function appLink(url) { return `murmessages://save?url=${encodeURIComponent(url)}`; }
-  function downloadLink() { return 'https://github.com/gnansounoutresor-design/mur-de-message-mobile'; }
+  function downloadLink() { return '/download/mur-de-messages.apk'; }
 
   window.MurWallLibrary = { read, save, remove, appLink, downloadLink };
 })();

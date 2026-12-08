@@ -273,6 +273,11 @@ app.use(express.static(publicDirectory, {
   maxAge: '1h',
   setHeaders(res, filePath) {
     if (filePath.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache');
+    if (filePath.endsWith('.apk')) {
+      res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+      res.setHeader('Content-Disposition', 'attachment; filename="mur-de-messages.apk"');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+    }
   },
 }));
 

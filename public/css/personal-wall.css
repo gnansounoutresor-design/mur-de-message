@@ -45,6 +45,9 @@ h1::after { content: attr(data-decoration-icon); }
 .wall-heading > p:not(.eyebrow) { margin: 12px 0; color: #f1e4c8; font-size: 13px; letter-spacing: .04em; opacity: .88; }
 .wall-entry-actions { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 8px; margin: 10px auto 4px; }
 .wall-entry-actions a { text-decoration: none; }
+.quiet-access { display: inline-block; margin-left: 8px; color: #c5b397; font-size: 11px; }
+.quiet-access summary { cursor: pointer; display: inline-block; }
+.quiet-access > a, .quiet-access > button { margin: 6px 4px 0; font-size: 11px; padding: 6px 10px; text-decoration: none; }
 .share-button, .pin-button, .older-button { min-height: 38px; border: 0; border-radius: 20px; padding: 8px 16px; background: var(--wall-pin); box-shadow: 0 3px 8px rgb(0 0 0 / 25%); color: #fff; font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; }
 .compose { position: relative; z-index: 2; width: min(420px, 92%); margin: 12px auto 24px; padding: 18px 18px 14px; transform: rotate(-1deg); background: var(--paper); box-shadow: 0 10px 22px rgb(0 0 0 / 28%); }
 .compose::before { position: absolute; top: -10px; left: 50%; width: 60px; height: 20px; transform: translateX(-50%); border: 1px solid rgb(0 0 0 / 5%); background: rgb(255 255 255 / 55%); content: ''; }

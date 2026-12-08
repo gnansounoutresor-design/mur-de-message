@@ -145,6 +145,7 @@
   .empty-invite{ width:100%; text-align:center; font-family:'Caveat',cursive; font-size:24px; color:#f1e4c8; opacity:.75; padding:30px 10px; }
   .site-footer{width:100%;max-width:900px;margin:18px auto 0;padding:12px 16px;text-align:center;color:#eee0c6;font:12px/1.8 system-ui,sans-serif}
   .site-footer a{color:#f5d982;text-underline-offset:3px;margin:0 8px}
+  .quiet-access{display:inline-block;margin-left:8px;color:#bfae91}.quiet-access summary{cursor:pointer;display:inline-block}.quiet-access a{font-size:11px;color:#d8c39f}
   @media (prefers-reduced-motion: reduce){ .note{animation:none;} }
 </style>
 </head>
@@ -180,16 +181,16 @@
     <div class="status-msg" id="statusMsg" role="status" aria-live="polite">Chargement du mur…</div>
   </div>
   <button class="load-older" id="loadOlder" type="button" hidden>Charger les messages précédents</button>
-  <div class="wall-quick-actions"><button class="load-older" id="shareWall" type="button">Partager le mur</button><a class="load-older" href="/my-walls.html">Mes murs invités</a><a class="load-older" href="https://github.com/gnansounoutresor-design/mur-de-message-mobile" target="_blank" rel="noopener">Télécharger l’application</a><button class="load-older" id="installApp" type="button" hidden>Installer l’application</button></div>
+  <div class="wall-quick-actions"><button class="load-older" id="shareWall" type="button">Partager le mur</button><button class="load-older" id="installApp" type="button" hidden>Installer l’application</button></div>
 </div>
 
 <footer class="site-footer" aria-label="Informations légales">
   <a href="/request-wall.html">Créer un mur</a>
-  <a href="/my-walls.html">Mes murs invités</a>
   <a href="/a-propos.html">À propos</a>
   <a href="/conditions.html">Conditions d’utilisation</a>
   <a href="/confidentialite.html">Confidentialité</a>
   <a href="/mentions-legales.html">Mentions légales</a>
+  <details class="quiet-access"><summary>Accès invité</summary><a href="/my-walls.html">Mes murs invités</a><a href="/download/mur-de-messages.apk" download>Application mobile</a></details>
 </footer>
 
 <script src="/realtime.js?v=1" defer></script>
