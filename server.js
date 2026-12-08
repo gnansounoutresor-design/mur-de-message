@@ -825,7 +825,7 @@ app.get('/api/public-walls/:slug/messages', route(async (req, res) => {
       const decoded = JSON.parse(Buffer.from(String(req.query[name]), 'base64url').toString('utf8'));
       if (target === 'before') {
         if (!Array.isArray(decoded) || decoded.length !== 3 || !Number.isSafeInteger(decoded[0]) || !Number.isSafeInteger(decoded[1]) || typeof decoded[2] !== 'string') throw new Error();
-        before = { likes: decoded[0], ts: decoded[1], id: decoded[2] };
+        before = { sortScore: decoded[0], ts: decoded[1], id: decoded[2] };
       } else {
         if (!Array.isArray(decoded) || decoded.length !== 2 || !Number.isSafeInteger(decoded[0]) || typeof decoded[1] !== 'string') throw new Error();
         after = decoded;
@@ -836,32 +836,36 @@ app.get('/api/public-walls/:slug/messages', route(async (req, res) => {
   }
 
   const isIncremental = Boolean(after);
+  // Keep new messages chronological for two hours before popularity can move them.
+  const popularityCutoff = Date.now() - (2 * 60 * 60 * 1000);
   const result = isIncremental ? await db.execute({
     sql: `SELECT m.id, m.author, m.text, m.photo_data, m.likes, m.ts,
         (m.visitor_hash = ?1) AS isOwner,
         EXISTS (SELECT 1 FROM likes l WHERE l.message_id = m.id AND l.visitor_hash = ?1) AS likedByYou,
-        m.likes + (SELECT COUNT(*) FROM reactions r WHERE r.message_id = m.id) AS reaction_score
+        m.likes + (SELECT COUNT(*) FROM reactions r WHERE r.message_id = m.id) AS reaction_score,
+        CASE WHEN m.ts > ?3 THEN 1000000000000000 + m.ts ELSE m.likes + (SELECT COUNT(*) FROM reactions r WHERE r.message_id = m.id) END AS sort_score
       FROM messages m
       WHERE m.wall_id = ?2 AND m.deleted_at IS NULL
-        AND (m.ts > ?3 OR (m.ts = ?3 AND m.id > ?4))
+        AND (m.ts > ?4 OR (m.ts = ?4 AND m.id > ?5))
       ORDER BY m.ts ASC, m.id ASC LIMIT 50`,
-    args: [visitor.token_hash, wall.id, after[0], after[1]],
+    args: [visitor.token_hash, wall.id, popularityCutoff, after[0], after[1]],
   }) : await db.execute({
     sql: `SELECT m.id, m.author, m.text, m.photo_data, m.likes, m.ts,
         (m.visitor_hash = ?1) AS isOwner,
         EXISTS (SELECT 1 FROM likes l WHERE l.message_id = m.id AND l.visitor_hash = ?1) AS likedByYou,
-        m.likes + (SELECT COUNT(*) FROM reactions r WHERE r.message_id = m.id) AS reaction_score
+        m.likes + (SELECT COUNT(*) FROM reactions r WHERE r.message_id = m.id) AS reaction_score,
+        CASE WHEN m.ts > ?3 THEN 1000000000000000 + m.ts ELSE m.likes + (SELECT COUNT(*) FROM reactions r WHERE r.message_id = m.id) END AS sort_score
       FROM messages m
       WHERE m.wall_id = ?2 AND m.deleted_at IS NULL
-        AND (?3 IS NULL OR reaction_score < ?3 OR (reaction_score = ?3 AND (m.ts < ?4 OR (m.ts = ?4 AND m.id < ?5))))
-      ORDER BY reaction_score DESC, m.ts DESC, m.id DESC LIMIT ?6`,
-    args: [visitor.token_hash, wall.id, before?.likes ?? null, before?.ts ?? null, before?.id ?? null, limit],
+        AND (?4 IS NULL OR sort_score < ?4 OR (sort_score = ?4 AND (m.ts < ?5 OR (m.ts = ?5 AND m.id < ?6))))
+      ORDER BY sort_score DESC, m.ts DESC, m.id DESC LIMIT ?7`,
+    args: [visitor.token_hash, wall.id, popularityCutoff, before?.sortScore ?? null, before?.ts ?? null, before?.id ?? null, limit],
   });
   const enriched = await addReactionData(result.rows, visitor.token_hash);
   const messages = enriched.map(publicMessage);
   const last = messages.at(-1);
   const nextCursor = !isIncremental && messages.length === limit
-    ? Buffer.from(JSON.stringify([last.likes + Object.values(last.reactionCounts).reduce((sum, count) => sum + count, 0), last.ts, last.id])).toString('base64url')
+    ? Buffer.from(JSON.stringify([last.ts > popularityCutoff ? 1000000000000000 + last.ts : last.likes + Object.values(last.reactionCounts).reduce((sum, count) => sum + count, 0), last.ts, last.id])).toString('base64url')
     : null;
   res.set('Cache-Control', 'no-store').json({
     messages,
@@ -1175,7 +1179,7 @@ app.get('/api/messages', route(async (req, res) => {
     try {
       const decoded = JSON.parse(Buffer.from(String(req.query.cursor), 'base64url').toString('utf8'));
       if (!Array.isArray(decoded) || decoded.length !== 3 || !Number.isSafeInteger(decoded[0]) || !Number.isSafeInteger(decoded[1]) || typeof decoded[2] !== 'string') throw new Error();
-      before = { likes: decoded[0], ts: decoded[1], id: decoded[2] };
+      before = { sortScore: decoded[0], ts: decoded[1], id: decoded[2] };
     } catch {
       return res.status(400).json({ error: 'Curseur de pagination invalide.' });
     }
@@ -1214,19 +1218,20 @@ app.get('/api/messages', route(async (req, res) => {
     sql: `SELECT m.id, m.author, m.text, m.photo_data, m.likes, m.ts,
         (m.visitor_hash = ?1) AS isOwner,
         EXISTS (SELECT 1 FROM likes l WHERE l.message_id = m.id AND l.visitor_hash = ?1) AS likedByYou,
-        m.likes + (SELECT COUNT(*) FROM reactions r WHERE r.message_id = m.id) AS reaction_score
+        m.likes + (SELECT COUNT(*) FROM reactions r WHERE r.message_id = m.id) AS reaction_score,
+        CASE WHEN m.ts > ?3 THEN 1000000000000000 + m.ts ELSE m.likes + (SELECT COUNT(*) FROM reactions r WHERE r.message_id = m.id) END AS sort_score
       FROM messages m
       WHERE m.wall_id IS NULL AND m.wall_date = ?2 AND m.deleted_at IS NULL
-        AND (?3 IS NULL OR reaction_score < ?3 OR (reaction_score = ?3 AND (m.ts < ?4 OR (m.ts = ?4 AND m.id < ?5))))
-      ORDER BY reaction_score DESC, m.ts DESC, m.id DESC
-      LIMIT ?6`,
-    args: [visitor.token_hash, wallDate, before.likes, before.ts, before.id, limit],
+        AND (?4 IS NULL OR sort_score < ?4 OR (sort_score = ?4 AND (m.ts < ?5 OR (m.ts = ?5 AND m.id < ?6))))
+      ORDER BY sort_score DESC, m.ts DESC, m.id DESC
+      LIMIT ?7`,
+    args: [visitor.token_hash, wallDate, Date.now() - (2 * 60 * 60 * 1000), before.sortScore, before.ts, before.id, limit],
   });
   const enriched = await addReactionData(result.rows, visitor.token_hash);
   const messages = enriched.map(publicMessage);
   const last = messages.at(-1);
   const nextCursor = messages.length === limit
-    ? Buffer.from(JSON.stringify([last.likes + Object.values(last.reactionCounts).reduce((sum, count) => sum + count, 0), last.ts, last.id])).toString('base64url')
+    ? Buffer.from(JSON.stringify([last.ts > Date.now() - (2 * 60 * 60 * 1000) ? 1000000000000000 + last.ts : last.likes + Object.values(last.reactionCounts).reduce((sum, count) => sum + count, 0), last.ts, last.id])).toString('base64url')
     : null;
   res.set('Cache-Control', 'no-store').json({
     date: wallDate,
