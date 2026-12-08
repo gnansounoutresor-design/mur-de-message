@@ -857,7 +857,7 @@ app.get('/api/public-walls/:slug/messages', route(async (req, res) => {
         CASE WHEN m.ts > ?3 THEN 1000000000000000 + m.ts ELSE m.likes + (SELECT COUNT(*) FROM reactions r WHERE r.message_id = m.id) END AS sort_score
       FROM messages m
       WHERE m.wall_id = ?2 AND m.deleted_at IS NULL
-        AND (?4 IS NULL OR sort_score < ?4 OR (sort_score = ?4 AND (m.ts < ?5 OR (m.ts = ?5 AND m.id < ?6))))
+        AND (?4 IS NULL OR (CASE WHEN m.ts > ?3 THEN 1000000000000000 + m.ts ELSE m.likes + (SELECT COUNT(*) FROM reactions r WHERE r.message_id = m.id) END) < ?4 OR ((CASE WHEN m.ts > ?3 THEN 1000000000000000 + m.ts ELSE m.likes + (SELECT COUNT(*) FROM reactions r WHERE r.message_id = m.id) END) = ?4 AND (m.ts < ?5 OR (m.ts = ?5 AND m.id < ?6))))
       ORDER BY sort_score DESC, m.ts DESC, m.id DESC LIMIT ?7`,
     args: [visitor.token_hash, wall.id, popularityCutoff, before?.sortScore ?? null, before?.ts ?? null, before?.id ?? null, limit],
   });
@@ -1222,7 +1222,7 @@ app.get('/api/messages', route(async (req, res) => {
         CASE WHEN m.ts > ?3 THEN 1000000000000000 + m.ts ELSE m.likes + (SELECT COUNT(*) FROM reactions r WHERE r.message_id = m.id) END AS sort_score
       FROM messages m
       WHERE m.wall_id IS NULL AND m.wall_date = ?2 AND m.deleted_at IS NULL
-        AND (?4 IS NULL OR sort_score < ?4 OR (sort_score = ?4 AND (m.ts < ?5 OR (m.ts = ?5 AND m.id < ?6))))
+        AND (?4 IS NULL OR (CASE WHEN m.ts > ?3 THEN 1000000000000000 + m.ts ELSE m.likes + (SELECT COUNT(*) FROM reactions r WHERE r.message_id = m.id) END) < ?4 OR ((CASE WHEN m.ts > ?3 THEN 1000000000000000 + m.ts ELSE m.likes + (SELECT COUNT(*) FROM reactions r WHERE r.message_id = m.id) END) = ?4 AND (m.ts < ?5 OR (m.ts = ?5 AND m.id < ?6))))
       ORDER BY sort_score DESC, m.ts DESC, m.id DESC
       LIMIT ?7`,
     args: [visitor.token_hash, wallDate, Date.now() - (2 * 60 * 60 * 1000), before.sortScore, before.ts, before.id, limit],
