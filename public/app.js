@@ -10,11 +10,21 @@
   const archiveNotice = document.getElementById('archiveNotice');
   const wallRoot = document.querySelector('.wall-root');
   const themeLabel = document.getElementById('themeLabel');
+  const seasonIcons = document.getElementById('seasonIcons');
   const loadOlderButton = document.getElementById('loadOlder');
   const shareButton = document.getElementById('shareWall');
+  const photoInput = document.getElementById('photoInput');
+  const photoPreview = document.getElementById('photoPreview');
+  const removePhotoButton = document.getElementById('removePhoto');
   const messagesById = new Map();
   const palette = ['note-yellow','note-mint','note-coral','note-sky','note-lav'];
   const reactionEmojis = ['❤️','😂','😮','😢','😡','👍','🎉'];
+  const seasonalDecorations = {
+    'winter-holidays':'🎄 ✨ 🎁 🔔', christmas:'🎄 🎅 🦌 ❄️', 'new-year':'🎆 🎉 🥂 ✨', winter:'❄️ ☕ 🧣',
+    spring:'🌸 🐣 🌿', earth:'🌍 🌱', family:'🤝 💛', pride:'🌈 ✨', summer:'☀️ 🌴 🌊', school:'📚 ✏️',
+    peace:'🕊️ 🤍', pink:'🎀 🌸', halloween:'🎃 👻 🍂', movember:'🧔 💙', 'lunar-new-year':'🏮 🐉 🧧',
+    diwali:'🪔 ✨', hanukkah:'🕎 ✨', love:'💗 🌹', ramadan:'🌙 ✨'
+  };
   let visitorToken = null;
   let nextCursor = null;
   let today = null;
@@ -25,6 +35,7 @@
   let syncTimer = 0;
   let realtimeChannel = '';
   let unsubscribeRealtime = null;
+  let photoData = null;
 
   function getVisitorToken(){
     try{
@@ -51,6 +62,7 @@
     Object.entries(vars).forEach(([key, variable]) => { if(theme[key]) wallRoot.style.setProperty(variable, theme[key]); });
     ['--note-mint','--note-coral','--note-sky','--note-lav'].forEach(variable => wallRoot.style.setProperty(variable, theme.note || '#f5d982'));
     wallRoot.dataset.theme = theme.id || 'classic';
+    if(seasonIcons) seasonIcons.textContent = seasonalDecorations[theme.id] || '';
     if(themeLabel) themeLabel.textContent = `${theme.icon || '📌'} ${theme.label || 'Classique'} · ${theme.period || ''}`;
   }
 
@@ -125,11 +137,11 @@
     return res.json();
   }
 
-  async function postMessage(text){
+  async function postMessage(text, photo){
     const res = await fetch('/api/messages', {
       method:'POST',
       headers:requestHeaders({ 'Content-Type':'application/json' }),
-      body:JSON.stringify({ text }),
+      body:JSON.stringify({ text, photoData: photo || null }),
     });
     if(!res.ok) throw new Error(await responseError(res));
     return res.json();
@@ -175,6 +187,14 @@
       </div>
       <div class="note-reactions" aria-label="Réactions emoji"><span class="reaction-summary"></span><button class="reaction-add" type="button" aria-label="Ajouter une réaction" aria-expanded="false" aria-haspopup="true">+</button><div class="reaction-menu" hidden></div></div>
     `;
+
+    if(msg.photoData){
+      const image = document.createElement('img');
+      image.className = 'note-photo';
+      image.src = msg.photoData;
+      image.alt = `Photo publiée par ${msg.author}`;
+      el.querySelector('.note-text').insertAdjacentElement('afterend', image);
+    }
 
     el.querySelector('.note-like').addEventListener('click', async (event) => {
       const button = event.currentTarget;
@@ -327,6 +347,45 @@
     syncChanges();
   }
 
+  function preparePhoto(file){
+    return new Promise((resolve, reject) => {
+      if(!file || !file.type.startsWith('image/')) return reject(new Error('Choisis une image valide.'));
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Impossible de lire cette photo.'));
+      reader.onload = () => {
+        const image = new Image();
+        image.onerror = () => reject(new Error('Cette photo ne peut pas être utilisée.'));
+        image.onload = () => {
+          const maxSide = 1100;
+          const scale = Math.min(1, maxSide / Math.max(image.naturalWidth, image.naturalHeight));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+          canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+          canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/jpeg', .78));
+        };
+        image.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function clearPhoto(){
+    photoData = null;
+    if(photoInput) photoInput.value = '';
+    if(photoPreview) photoPreview.hidden = true;
+  }
+
+  if(photoInput) photoInput.addEventListener('change', async () => {
+    errorMsg.textContent = '';
+    try{
+      photoData = await preparePhoto(photoInput.files?.[0]);
+      photoPreview.querySelector('img').src = photoData;
+      photoPreview.hidden = false;
+    }catch(error){ clearPhoto(); errorMsg.textContent = error.message; }
+  });
+  if(removePhotoButton) removePhotoButton.addEventListener('click', clearPhoto);
+
   input.addEventListener('input', () => { charCount.textContent = `${input.value.length} / 220`; });
   input.addEventListener('keydown', (event) => { if(event.key === 'Enter' && (event.metaKey || event.ctrlKey)) pinBtn.click(); });
   wallDate.addEventListener('change', resetAndLoad);
@@ -336,14 +395,15 @@
   pinBtn.addEventListener('click', async () => {
     const text = input.value.trim();
     errorMsg.textContent = '';
-    if(!text || pinBtn.disabled) return;
+    if((!text && !photoData) || pinBtn.disabled) return;
     pinBtn.disabled = true;
     pinBtn.textContent = 'Épinglage…';
     try{
-      const message = await postMessage(text);
+      const message = await postMessage(text, photoData);
       showPseudonym(message.nextPseudonym);
       input.value = '';
       charCount.textContent = '0 / 220';
+      clearPhoto();
       messagesById.set(message.id, message);
       renderBoard();
       await updateToday();

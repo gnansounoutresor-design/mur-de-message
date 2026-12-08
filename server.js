@@ -12,6 +12,7 @@ const dataDirectory = path.resolve(process.env.DATA_DIR || path.join(__dirname, 
 const databasePath = path.resolve(process.env.DB_PATH || path.join(dataDirectory, 'messages.db'));
 const wallTimeZone = process.env.WALL_TIME_ZONE || 'Europe/Paris';
 const messageLimit = 220;
+const photoDataLimit = 480_000;
 const pageSize = 30;
 const windowMs = 60_000;
 const retentionCleanupIntervalMs = 24 * 60 * 60 * 1000;
@@ -84,6 +85,7 @@ async function initializeDatabase() {
       owner_hash TEXT,
       visitor_hash TEXT REFERENCES visitors(token_hash),
       wall_date TEXT NOT NULL DEFAULT '${wallDateAt(Date.now())}',
+      photo_data TEXT,
       deleted_at INTEGER
     )`,
     `CREATE TABLE IF NOT EXISTS likes (
@@ -173,6 +175,7 @@ async function initializeDatabase() {
   if (!names.includes('wall_id')) {
     await db.execute('ALTER TABLE messages ADD COLUMN wall_id TEXT REFERENCES personal_walls(id) ON DELETE CASCADE');
   }
+  if (!names.includes('photo_data')) await db.execute('ALTER TABLE messages ADD COLUMN photo_data TEXT');
   if (!names.includes('updated_at')) {
     await db.execute('ALTER TABLE messages ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0');
     await db.execute('UPDATE messages SET updated_at = ts WHERE updated_at = 0');
@@ -241,7 +244,7 @@ app.use((req, res, next) => {
   });
   next();
 });
-app.use(express.json({ limit: '8kb', strict: true }));
+app.use(express.json({ limit: '700kb', strict: true }));
 app.use('/api', async (req, res, next) => {
   try {
     await databaseReady;
@@ -429,8 +432,8 @@ async function ensurePersonalWallForRequest(request) {
   const saved = await db.execute({ sql: 'SELECT id, slug, title, appearance_json, status, expires_at, created_at, updated_at, last_activity_at FROM personal_walls WHERE request_id = ?', args: [request.id] });
   return saved.rows[0] || row;
 }
-const publicMessage = ({ id, author, text, likes, ts, likedByYou, reactionCounts = {}, myReaction = null }) => ({
-  id, author, text, likes, ts, likedByYou: Boolean(likedByYou), reactionCounts, myReaction,
+const publicMessage = ({ id, author, text, likes, ts, photoData = null, photo_data = null, likedByYou, reactionCounts = {}, myReaction = null }) => ({
+  id, author, text, likes, ts, photoData: photoData || photo_data || null, likedByYou: Boolean(likedByYou), reactionCounts, myReaction,
 });
 const allowedReactions = new Set(['❤️', '😂', '😮', '😢', '😡', '👍', '🎉']);
 const allowedReportReasons = new Set(['spam', 'harassment', 'illegal', 'personal-data', 'other']);
@@ -441,6 +444,12 @@ function normalizeBlockedWords(value) {
   }
   if (!Array.isArray(words)) return [];
   return [...new Set(words.map((word) => String(word).trim().toLocaleLowerCase('fr-FR')).filter((word) => word.length >= 2 && word.length <= 40))].slice(0, 100);
+}
+function normalizePhotoData(value) {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string' || value.length > photoDataLimit) return undefined;
+  if (!/^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(value)) return undefined;
+  return value;
 }
 async function getModerationSettings() {
   const result = await db.execute('SELECT blocked_words, updated_at FROM moderation_settings WHERE id = 1');
@@ -623,6 +632,7 @@ async function saveTheme(){const button=document.getElementById('saveTheme');but
 const escapeText=value=>String(value).replace(/[&<>"']/g, char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 async function request(path,options={}){const response=await fetch(API+path,{credentials:'same-origin',...options,headers:{...(options.headers||{}),...(options.body?{'Content-Type':'application/json'}:{})}});if(!response.ok){let message='Erreur '+response.status;try{message=(await response.json()).error||message}catch{}throw new Error(message)}return response.status===204?null:response.json()}
 function showCard(message,afterChange=loadMessages){const card=document.createElement('article');card.className='card'+(message.deleted_at?' deleted':'');card.innerHTML='<p class="meta">'+escapeText(message.author)+' · '+escapeText(new Date(message.ts).toLocaleString('fr-FR'))+' · '+escapeText(message.wall_date)+(message.deleted_at?' · retiré':'')+'</p><textarea maxlength="220" aria-label="Texte du message">'+escapeText(message.text)+'</textarea><div class="row"><button type="button" data-action="save">Enregistrer</button><button type="button" class="danger" data-action="delete">'+(message.deleted_at?'Restaurer':'Retirer du mur')+'</button></div>';
+if(message.photo_data){const image=document.createElement('img');image.src=message.photo_data;image.alt='Photo jointe au message';image.style.cssText='display:block;max-width:220px;max-height:150px;object-fit:cover;border-radius:8px;margin:8px 0';card.insertBefore(image,card.querySelector('.row'))}
 card.querySelector('[data-action="save"]').addEventListener('click',async event=>{const button=event.currentTarget;button.disabled=true;try{await request('/messages/'+encodeURIComponent(message.id),{method:'PATCH',body:JSON.stringify({text:card.querySelector('textarea').value})});status.textContent='Message modifié.';await afterChange()}catch(error){status.textContent=error.message}finally{button.disabled=false}});
 card.querySelector('[data-action="delete"]').addEventListener('click',async event=>{const restore=Boolean(message.deleted_at);if(!restore&&!window.confirm('Retirer ce message du mur ?'))return;const button=event.currentTarget;button.disabled=true;try{await request('/messages/'+encodeURIComponent(message.id),{method:restore?'POST':'DELETE'});status.textContent=restore?'Message restauré.':'Message retiré du mur.';await afterChange()}catch(error){status.textContent=error.message;button.disabled=false}});return card}
 async function loadMessages(){status.textContent='Chargement…';list.replaceChildren();try{const data=await request('/messages?date='+encodeURIComponent(dateInput.value));if(!data.messages.length){list.innerHTML='<p class="card empty">Aucun message pour ce jour.</p>'}else data.messages.forEach(message=>list.appendChild(showCard(message)));status.textContent=''}catch(error){status.textContent=error.message}}
@@ -631,7 +641,7 @@ async function loadPersonalWalls(){wallStatus.textContent='Chargement des murs�
 async function loadWallRequests(){requestStatus.textContent='Chargement des demandes…';wallRequests.replaceChildren();try{const data=await request('/wall-requests');if(!data.requests.length){requestStatus.textContent='Aucune demande pour le moment.';return}requestStatus.textContent='';for(const item of data.requests){const entry=document.createElement('article');entry.className='request-entry';const heading=document.createElement('h3');heading.textContent=item.title;const details=document.createElement('p');details.className='meta';const occasionLabels={birthday:'Anniversaire',wedding:'Mariage ou union',family:'Famille et proches',ramadan:'Ramadan ou fête religieuse',christmas:'Noël ou fin d’année',association:'Association ou événement',school:'Classe ou équipe',other:'Autre occasion'};details.textContent=(occasionLabels[item.occasion]||'Autre occasion')+' · '+(item.duration_days||30)+' jours · '+new Date(item.created_at).toLocaleString('fr-FR')+' · '+({pending:'En attente',approved:'Approuvée',rejected:'Refusée'}[item.status]||item.status);const decision=document.createElement('p');decision.className='decision';entry.append(heading,details);if(item.status==='pending'){const controls=document.createElement('div');controls.className='row';for(const [action,label] of [['approve','Approuver'],['reject','Refuser']]){const button=document.createElement('button');button.type='button';button.textContent=label;if(action==='reject')button.className='danger';button.addEventListener('click',()=>reviewWallRequest(item.id,action,button,decision));controls.append(button)}entry.append(controls)}else{decision.textContent=item.status==='approved'?(item.wall_slug?'Mur créé automatiquement.':'Demande approuvée.'):'Cette demande a été refusée.';entry.append(decision);if(item.wall_slug){const link=document.createElement('a');link.href='/w/'+encodeURIComponent(item.wall_slug);link.textContent='Ouvrir le mur public';link.target='_blank';link.rel='noopener noreferrer';entry.append(link)}}wallRequests.append(entry)}}catch(error){requestStatus.textContent=error.message}}
 async function reviewWallRequest(id,decision,button,message){button.disabled=true;message.textContent='Enregistrement…';try{await request('/wall-requests/'+encodeURIComponent(id),{method:'PATCH',body:JSON.stringify({decision})});requestStatus.textContent=decision==='approve'?'Demande approuvée. La personne pourra continuer avec son code de suivi.':'Demande refusée.';await loadWallRequests()}catch(error){message.textContent=error.message;button.disabled=false}}
 async function loadStats(){if(!statsValues)return;statsStatus.textContent='Chargement…';try{const data=await request('/stats');const values=[['Messages aujourd’hui',data.messages.today],['Messages actifs',data.messages.total],['J’aime',data.messages.likes],['Visiteurs',data.visitors],['Murs actifs',data.activeWalls],['Demandes en attente',data.pendingRequests],['Signalements ouverts',data.openReports]];statsValues.innerHTML=values.map(([label,value])=>'<div class="stat"><span class="meta">'+escapeText(label)+'</span><strong>'+escapeText(value)+'</strong></div>').join('');statsStatus.textContent='Mis à jour à '+new Date().toLocaleTimeString('fr-FR')}catch(error){statsStatus.textContent=error.message}}
-async function loadReports(){if(!reportsList)return;reportsStatus.textContent='Chargement…';reportsList.replaceChildren();try{const data=await request('/reports');if(!data.reports.length){reportsStatus.textContent='Aucun signalement.';return}reportsStatus.textContent='';for(const item of data.reports){const entry=document.createElement('article');entry.className='report-entry '+item.status;const reasonLabels={spam:'Spam',harassment:'Harcèlement',illegal:'Contenu illégal','personal-data':'Données personnelles',other:'Autre'};entry.innerHTML='<p class="meta">'+escapeText(reasonLabels[item.reason]||item.reason)+' · '+escapeText(new Date(item.created_at).toLocaleString('fr-FR'))+' · '+escapeText(item.wall_title||'Mur général')+' · '+escapeText(item.status)+'</p><p><strong>'+escapeText(item.author)+'</strong></p><p class="report-text">'+escapeText(item.text)+'</p>';if(item.status==='open'){const controls=document.createElement('div');controls.className='row';for(const [decision,label] of [['dismiss','Classer sans suite'],['hide','Retirer le message']]){const button=document.createElement('button');button.type='button';button.textContent=label;if(decision==='hide')button.className='danger';button.addEventListener('click',async()=>{button.disabled=true;try{await request('/reports/'+encodeURIComponent(item.id),{method:'PATCH',body:JSON.stringify({decision})});await Promise.all([loadReports(),loadStats(),loadMessages()])}catch(error){reportsStatus.textContent=error.message;button.disabled=false}});controls.append(button)}entry.append(controls)}reportsList.append(entry)}}catch(error){reportsStatus.textContent=error.message}}
+async function loadReports(){if(!reportsList)return;reportsStatus.textContent='Chargement…';reportsList.replaceChildren();try{const data=await request('/reports');if(!data.reports.length){reportsStatus.textContent='Aucun signalement.';return}reportsStatus.textContent='';for(const item of data.reports){const entry=document.createElement('article');entry.className='report-entry '+item.status;const reasonLabels={spam:'Spam',harassment:'Harcèlement',illegal:'Contenu illégal','personal-data':'Données personnelles',other:'Autre'};entry.innerHTML='<p class="meta">'+escapeText(reasonLabels[item.reason]||item.reason)+' · '+escapeText(new Date(item.created_at).toLocaleString('fr-FR'))+' · '+escapeText(item.wall_title||'Mur général')+' · '+escapeText(item.status)+'</p><p><strong>'+escapeText(item.author)+'</strong></p><p class="report-text">'+escapeText(item.text||'Photo publiée')+'</p>';if(item.photo_data){const image=document.createElement('img');image.src=item.photo_data;image.alt='Photo jointe au message signalé';image.style.cssText='display:block;max-width:220px;max-height:150px;object-fit:cover;border-radius:8px;margin:8px 0';entry.append(image)}if(item.status==='open'){const controls=document.createElement('div');controls.className='row';for(const [decision,label] of [['dismiss','Classer sans suite'],['hide','Retirer le message']]){const button=document.createElement('button');button.type='button';button.textContent=label;if(decision==='hide')button.className='danger';button.addEventListener('click',async()=>{button.disabled=true;try{await request('/reports/'+encodeURIComponent(item.id),{method:'PATCH',body:JSON.stringify({decision})});await Promise.all([loadReports(),loadStats(),loadMessages()])}catch(error){reportsStatus.textContent=error.message;button.disabled=false}});controls.append(button)}entry.append(controls)}reportsList.append(entry)}}catch(error){reportsStatus.textContent=error.message}}
 async function loadModeration(){if(!moderationWords)return;try{const data=await request('/moderation');moderationWords.value=(data.blockedWords||[]).join('\n')}catch(error){moderationStatus.textContent=error.message}}
 async function saveModeration(){const button=document.getElementById('saveModeration');button.disabled=true;moderationStatus.textContent='Enregistrement…';try{const data=await request('/moderation',{method:'PATCH',body:JSON.stringify({blockedWords:moderationWords.value.split(/[\n,]/)})});moderationWords.value=(data.blockedWords||[]).join('\n');moderationStatus.textContent='Filtre enregistré.'}catch(error){moderationStatus.textContent=error.message}finally{button.disabled=false}}
 async function checkSession(){try{const data=await request('/session');if(data.authenticated){login.hidden=true;panel.hidden=false;dateInput.value=data.today;dateInput.max=data.today;await Promise.all([loadMessages(),loadWallRequests(),loadPersonalWalls(),loadThemeSettings(),loadStats(),loadReports(),loadModeration()])}}catch{}}
@@ -785,7 +795,7 @@ app.get('/api/public-walls/:slug/messages', route(async (req, res) => {
       return res.status(400).json({ error: 'Curseur de synchronisation invalide.' });
     }
     const changed = await db.execute({
-      sql: `SELECT m.id, m.author, m.text, m.likes, m.ts, m.updated_at, m.deleted_at,
+      sql: `SELECT m.id, m.author, m.text, m.photo_data, m.likes, m.ts, m.updated_at, m.deleted_at,
           (m.visitor_hash = ?1) AS isOwner,
           EXISTS (SELECT 1 FROM likes l WHERE l.message_id = m.id AND l.visitor_hash = ?1) AS likedByYou
         FROM messages m
@@ -827,7 +837,7 @@ app.get('/api/public-walls/:slug/messages', route(async (req, res) => {
 
   const isIncremental = Boolean(after);
   const result = isIncremental ? await db.execute({
-    sql: `SELECT m.id, m.author, m.text, m.likes, m.ts,
+    sql: `SELECT m.id, m.author, m.text, m.photo_data, m.likes, m.ts,
         (m.visitor_hash = ?1) AS isOwner,
         EXISTS (SELECT 1 FROM likes l WHERE l.message_id = m.id AND l.visitor_hash = ?1) AS likedByYou,
         m.likes + (SELECT COUNT(*) FROM reactions r WHERE r.message_id = m.id) AS reaction_score
@@ -837,7 +847,7 @@ app.get('/api/public-walls/:slug/messages', route(async (req, res) => {
       ORDER BY m.ts ASC, m.id ASC LIMIT 50`,
     args: [visitor.token_hash, wall.id, after[0], after[1]],
   }) : await db.execute({
-    sql: `SELECT m.id, m.author, m.text, m.likes, m.ts,
+    sql: `SELECT m.id, m.author, m.text, m.photo_data, m.likes, m.ts,
         (m.visitor_hash = ?1) AS isOwner,
         EXISTS (SELECT 1 FROM likes l WHERE l.message_id = m.id AND l.visitor_hash = ?1) AS likedByYou,
         m.likes + (SELECT COUNT(*) FROM reactions r WHERE r.message_id = m.id) AS reaction_score
@@ -865,20 +875,22 @@ app.post('/api/public-walls/:slug/messages', route(async (req, res) => {
   const visitor = await getVisitor(req, res);
   if (!visitor) return;
   const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
-  if (!text) return res.status(400).json({ error: 'Écris un message avant de l’épingler.' });
+  const photoData = normalizePhotoData(req.body?.photoData);
+  if (photoData === undefined) return res.status(400).json({ error: 'La photo est invalide ou trop volumineuse.' });
+  if (!text && !photoData) return res.status(400).json({ error: 'Ajoute un message ou une photo avant de l’épingler.' });
   if (text.length > messageLimit) return res.status(400).json({ error: `Le message est limité à ${messageLimit} caractères.` });
   const foundWall = await db.execute({ sql: 'SELECT id, slug, status, expires_at FROM personal_walls WHERE slug = ?', args: [req.params.slug] });
   const wall = foundWall.rows[0];
   if (!wall) return res.status(404).json({ error: 'Ce mur est introuvable.' });
   if (wall.status !== 'active' || (wall.expires_at && Number(wall.expires_at) <= Date.now())) return res.status(410).json({ error: 'Ce mur est temporairement indisponible.' });
-  const pacingError = await enforceMessagePacing(visitor.token_hash, wall.id, text);
+  const pacingError = await enforceMessagePacing(visitor.token_hash, wall.id, text || '[photo]');
   if (pacingError) return res.status(429).json({ error: pacingError });
   const moderation = await validateModerationText(text);
   if (!moderation.ok) return res.status(400).json({ error: 'Ce message contient un terme bloqué par la modération.' });
   const timestamp = Date.now();
-  const message = { id: makeId(), author: visitor.pseudonym, text, ts: timestamp, visitorHash: visitor.token_hash };
+  const message = { id: makeId(), author: visitor.pseudonym, text, photoData, ts: timestamp, visitorHash: visitor.token_hash };
   await db.batch([
-    { sql: 'INSERT INTO messages (id, author, text, likes, ts, updated_at, visitor_hash, wall_date, wall_id) VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?)', args: [message.id, message.author, message.text, timestamp, timestamp, message.visitorHash, wallDateAt(timestamp), wall.id] },
+    { sql: 'INSERT INTO messages (id, author, text, photo_data, likes, ts, updated_at, visitor_hash, wall_date, wall_id) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?)', args: [message.id, message.author, message.text, message.photoData, timestamp, timestamp, message.visitorHash, wallDateAt(timestamp), wall.id] },
     { sql: 'UPDATE personal_walls SET last_activity_at = ?, updated_at = ? WHERE id = ?', args: [timestamp, timestamp, wall.id] },
   ], 'write');
   let nextPseudonym = visitor.pseudonym;
@@ -904,7 +916,7 @@ app.post('/api/public-walls/:slug/messages/:id/like', route(async (req, res) => 
       return res.status(410).json({ error: 'Ce mur est temporairement indisponible.' });
     }
     const found = await transaction.execute({
-      sql: 'SELECT id, author, text, likes, ts, visitor_hash FROM messages WHERE id = ? AND wall_id = ? AND deleted_at IS NULL',
+      sql: 'SELECT id, author, text, photo_data, likes, ts, visitor_hash FROM messages WHERE id = ? AND wall_id = ? AND deleted_at IS NULL',
       args: [req.params.id, wall.id],
     });
     const row = found.rows[0];
@@ -1137,7 +1149,7 @@ app.get('/api/messages', route(async (req, res) => {
       return res.status(400).json({ error: 'Curseur de synchronisation invalide.' });
     }
     const changed = await db.execute({
-      sql: `SELECT m.id, m.author, m.text, m.likes, m.ts, m.updated_at, m.deleted_at,
+      sql: `SELECT m.id, m.author, m.text, m.photo_data, m.likes, m.ts, m.updated_at, m.deleted_at,
           (m.visitor_hash = ?1) AS isOwner,
           EXISTS (SELECT 1 FROM likes l WHERE l.message_id = m.id AND l.visitor_hash = ?1) AS likedByYou
         FROM messages m
@@ -1182,7 +1194,7 @@ app.get('/api/messages', route(async (req, res) => {
 
   if (after.ts !== null) {
     const result = await db.execute({
-      sql: `SELECT m.id, m.author, m.text, m.likes, m.ts,
+      sql: `SELECT m.id, m.author, m.text, m.photo_data, m.likes, m.ts,
           (m.visitor_hash = ?1) AS isOwner,
           EXISTS (SELECT 1 FROM likes l WHERE l.message_id = m.id AND l.visitor_hash = ?1) AS likedByYou,
           m.likes + (SELECT COUNT(*) FROM reactions r WHERE r.message_id = m.id) AS reaction_score
@@ -1199,7 +1211,7 @@ app.get('/api/messages', route(async (req, res) => {
   }
 
   const result = await db.execute({
-    sql: `SELECT m.id, m.author, m.text, m.likes, m.ts,
+    sql: `SELECT m.id, m.author, m.text, m.photo_data, m.likes, m.ts,
         (m.visitor_hash = ?1) AS isOwner,
         EXISTS (SELECT 1 FROM likes l WHERE l.message_id = m.id AND l.visitor_hash = ?1) AS likedByYou,
         m.likes + (SELECT COUNT(*) FROM reactions r WHERE r.message_id = m.id) AS reaction_score
@@ -1229,20 +1241,22 @@ app.post('/api/messages', route(async (req, res) => {
   const visitor = await getVisitor(req, res);
   if (!visitor) return;
   const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
-  if (!text) return res.status(400).json({ error: 'Écris un message avant de l’épingler.' });
+  const photoData = normalizePhotoData(req.body?.photoData);
+  if (photoData === undefined) return res.status(400).json({ error: 'La photo est invalide ou trop volumineuse.' });
+  if (!text && !photoData) return res.status(400).json({ error: 'Ajoute un message ou une photo avant de l’épingler.' });
   if (text.length > messageLimit) return res.status(400).json({ error: `Le message est limité à ${messageLimit} caractères.` });
-  const pacingError = await enforceMessagePacing(visitor.token_hash, null, text);
+  const pacingError = await enforceMessagePacing(visitor.token_hash, null, text || '[photo]');
   if (pacingError) return res.status(429).json({ error: pacingError });
   const moderation = await validateModerationText(text);
   if (!moderation.ok) return res.status(400).json({ error: 'Ce message contient un terme bloqué par la modération.' });
   const timestamp = Date.now();
   const message = {
-    id: makeId(), author: visitor.pseudonym, text, ts: timestamp,
+    id: makeId(), author: visitor.pseudonym, text, photoData, ts: timestamp,
     visitorHash: visitor.token_hash, wallDate: wallDateAt(timestamp),
   };
   await db.execute({
-    sql: 'INSERT INTO messages (id, author, text, likes, ts, updated_at, visitor_hash, wall_date) VALUES (?, ?, ?, 0, ?, ?, ?, ?)',
-    args: [message.id, message.author, message.text, message.ts, message.ts, message.visitorHash, message.wallDate],
+    sql: 'INSERT INTO messages (id, author, text, photo_data, likes, ts, updated_at, visitor_hash, wall_date) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)',
+    args: [message.id, message.author, message.text, message.photoData, message.ts, message.ts, message.visitorHash, message.wallDate],
   });
   let nextPseudonym = visitor.pseudonym;
   try { nextPseudonym = await rotateVisitorPseudonym(visitor.token_hash); }
@@ -1257,7 +1271,7 @@ app.post('/api/messages/:id/like', route(async (req, res) => {
   const transaction = await db.transaction('write');
   try {
     const found = await transaction.execute({
-      sql: 'SELECT id, author, text, likes, ts, visitor_hash, wall_date FROM messages WHERE id = ? AND wall_id IS NULL AND deleted_at IS NULL',
+      sql: 'SELECT id, author, text, photo_data, likes, ts, visitor_hash, wall_date FROM messages WHERE id = ? AND wall_id IS NULL AND deleted_at IS NULL',
       args: [req.params.id],
     });
     const row = found.rows[0];
@@ -1451,7 +1465,7 @@ if (adminEnabled) {
     if (rejectAdminRequest(req, res)) return;
     const result = await db.execute({
       sql: `SELECT r.id, r.message_id, r.reason, r.status, r.created_at, r.resolved_at,
-          m.author, m.text, m.likes, m.wall_date, m.wall_id, w.slug AS wall_slug, w.title AS wall_title
+          m.author, m.text, m.photo_data, m.likes, m.wall_date, m.wall_id, w.slug AS wall_slug, w.title AS wall_title
         FROM reports r JOIN messages m ON m.id = r.message_id LEFT JOIN personal_walls w ON w.id = m.wall_id
         ORDER BY CASE r.status WHEN 'open' THEN 0 ELSE 1 END, r.created_at DESC LIMIT 250`,
     });
@@ -1534,7 +1548,7 @@ if (adminEnabled) {
   app.get(`${adminApiPath}/walls/:id/messages`, route(async (req, res) => {
     if (rejectAdminRequest(req, res)) return;
     const result = await db.execute({
-      sql: 'SELECT id, author, text, likes, ts, wall_date, deleted_at FROM messages WHERE wall_id = ? ORDER BY ts DESC, id DESC LIMIT 250',
+      sql: 'SELECT id, author, text, photo_data, likes, ts, wall_date, deleted_at FROM messages WHERE wall_id = ? ORDER BY ts DESC, id DESC LIMIT 250',
       args: [req.params.id],
     });
     res.set('Cache-Control', 'no-store').json({ messages: result.rows });
@@ -1564,7 +1578,7 @@ if (adminEnabled) {
     const wallDate = req.query.date || today;
     if (!isCalendarDate(wallDate) || wallDate > today) return res.status(400).json({ error: 'Date de mur invalide.' });
     const result = await db.execute({
-      sql: 'SELECT id, author, text, likes, ts, wall_date, deleted_at FROM messages WHERE wall_id IS NULL AND wall_date = ? ORDER BY ts DESC, id DESC LIMIT 250',
+      sql: 'SELECT id, author, text, photo_data, likes, ts, wall_date, deleted_at FROM messages WHERE wall_id IS NULL AND wall_date = ? ORDER BY ts DESC, id DESC LIMIT 250',
       args: [wallDate],
     });
     res.set('Cache-Control', 'no-store').json({ messages: result.rows });

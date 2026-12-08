@@ -56,6 +56,8 @@ h1::after { content: attr(data-decoration-icon); }
 .compose textarea { display: block; width: 100%; min-height: 74px; resize: vertical; border: 0; border-bottom: 1px dashed rgb(43 33 24 / 25%); border-radius: 0; padding: 4px 0 8px; background: transparent; color: var(--ink); font: 22px/1.25 'Caveat', cursive; }
 .compose textarea::placeholder { color: #9a8c73; }
 .compose-footer { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 9px; color: var(--ink-soft); font-size: 11px; }
+.photo-picker { border-radius: 16px; padding: 7px 10px; background: #eadfcf; color: var(--wall-frame); cursor: pointer; font-size: 12px; font-weight: 700; }
+.photo-preview { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--ink-soft); font-size: 11px; }.photo-preview img { width: 62px; height: 48px; border-radius: 6px; object-fit: cover; }.photo-preview button { border: 0; background: none; color: var(--wall-pin); cursor: pointer; font-size: 11px; }
 .pin-button:disabled, button:disabled { opacity: .55; cursor: wait; }
 .error { min-height: 1.2em; margin: 7px 0 0; color: #a62f3a; font-size: 11px; }
 .page-status { min-height: 1.5em; margin: 8px 0 12px; color: #f1e4c8; font-size: 13px; opacity: .82; text-align: center; }
@@ -66,6 +68,7 @@ h1::after { content: attr(data-decoration-icon); }
 .note:hover { z-index: 5; box-shadow: 0 14px 26px rgb(0 0 0 / 35%); }
 .pin-dot { position: absolute; top: -9px; left: 50%; width: 15px; height: 15px; transform: translateX(-50%); border-radius: 50%; background: radial-gradient(circle at 35% 30%, #ff8f8f, var(--wall-pin) 60%, #8f1f27 100%); box-shadow: 0 2px 3px rgb(0 0 0 / 50%); }
 .note-text { color: var(--wall-text); font: 20px/1.22 'Caveat', cursive; overflow-wrap: anywhere; white-space: pre-wrap; }
+.note-photo { display: block; width: 100%; max-height: 180px; margin: 8px 0 3px; border-radius: 4px; object-fit: cover; box-shadow: 0 3px 8px rgb(0 0 0 / 18%); }
 .board[data-font="serif"] .note-text { font-family: Georgia, serif; }
 .board[data-font="sans"] .note-text { font: 15px/1.5 Inter, ui-sans-serif, system-ui, sans-serif; }
 .note-author { margin-top: 6px; color: rgb(43 33 24 / 65%); font: 700 15px 'Caveat', cursive; text-align: right; }

@@ -12,6 +12,9 @@
   const loadOlderButton = document.getElementById('loadOlder');
   const shareButton = document.getElementById('shareWall');
   const saveWallAppButton = document.getElementById('saveWallApp');
+  const wallPhotoInput = document.getElementById('wallPhotoInput');
+  const wallPhotoPreview = document.getElementById('wallPhotoPreview');
+  const removeWallPhotoButton = document.getElementById('removeWallPhoto');
   const messages = new Map();
   const reactionEmojis = ['❤️','😂','😮','😢','😡','👍','🎉'];
   let visitorToken = '';
@@ -25,6 +28,7 @@
   let syncTimer = 0;
   let appearanceTimer = 0;
   let unsubscribeRealtime = null;
+  let photoData = null;
 
   function visitorKey() {
     try {
@@ -132,6 +136,13 @@
     note.style.setProperty('--rotation', `${(hash(message.id + 'wall') % 9) - 4}deg`);
     note.innerHTML = `<i class="pin-dot" aria-hidden="true"></i><div class="note-text"></div><div class="note-author"></div><div class="note-footer"><button class="like-button" type="button" aria-label="Aimer le message">♡ <span></span></button><span class="note-actions"><time></time><button class="note-report" type="button" aria-label="Signaler le message">Signaler</button></span></div><div class="note-reactions" aria-label="Réactions emoji"><span class="reaction-summary"></span><button class="reaction-add" type="button" aria-label="Ajouter une réaction" aria-expanded="false" aria-haspopup="true">+</button><div class="reaction-menu" hidden></div></div>`;
     note.querySelector('.note-text').textContent = message.text;
+    if (message.photoData) {
+      const image = document.createElement('img');
+      image.className = 'note-photo';
+      image.src = message.photoData;
+      image.alt = `Photo publiée par ${message.author}`;
+      note.querySelector('.note-text').insertAdjacentElement('afterend', image);
+    }
     note.querySelector('.note-author').textContent = `— ${message.author}`;
     note.querySelector('time').textContent = formatTime(message.ts);
     note.querySelector('time').dateTime = new Date(message.ts).toISOString();
@@ -268,6 +279,45 @@
     if (connected) { syncChanges(); syncAppearance(); }
   }
 
+  function preparePhoto(file) {
+    return new Promise((resolve, reject) => {
+      if (!file || !file.type.startsWith('image/')) return reject(new Error('Choisis une image valide.'));
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Impossible de lire cette photo.'));
+      reader.onload = () => {
+        const image = new Image();
+        image.onerror = () => reject(new Error('Cette photo ne peut pas être utilisée.'));
+        image.onload = () => {
+          const maxSide = 1100;
+          const scale = Math.min(1, maxSide / Math.max(image.naturalWidth, image.naturalHeight));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+          canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+          canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/jpeg', .78));
+        };
+        image.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function clearPhoto() {
+    photoData = null;
+    if (wallPhotoInput) wallPhotoInput.value = '';
+    if (wallPhotoPreview) wallPhotoPreview.hidden = true;
+  }
+
+  if (wallPhotoInput) wallPhotoInput.addEventListener('change', async () => {
+    composeError.textContent = '';
+    try {
+      photoData = await preparePhoto(wallPhotoInput.files?.[0]);
+      wallPhotoPreview.querySelector('img').src = photoData;
+      wallPhotoPreview.hidden = false;
+    } catch (error) { clearPhoto(); composeError.textContent = error.message; }
+  });
+  if (removeWallPhotoButton) removeWallPhotoButton.addEventListener('click', clearPhoto);
+
   function subscribeRealtime() {
     if (!window.MurRealtime) { setRealtimePolling(false); return; }
     unsubscribeRealtime = window.MurRealtime.subscribe(`wall:${slug}`, () => {
@@ -280,12 +330,12 @@
   pinButton.addEventListener('click', async () => {
     const text = input.value.trim();
     composeError.textContent = '';
-    if (!text || pinButton.disabled) return;
+    if ((!text && !photoData) || pinButton.disabled) return;
     pinButton.disabled = true;
     pinButton.textContent = 'Épinglage…';
     try {
       const response = await fetch(`/api/public-walls/${encodeURIComponent(slug)}/messages`, {
-        method: 'POST', headers: headers({ 'Content-Type': 'application/json' }), body: JSON.stringify({ text }),
+        method: 'POST', headers: headers({ 'Content-Type': 'application/json' }), body: JSON.stringify({ text, photoData }),
       });
       if (!response.ok) throw new Error(await responseError(response));
       const message = await response.json();
@@ -293,6 +343,7 @@
       messages.set(message.id, message);
       input.value = '';
       charCount.textContent = '0 / 220';
+      clearPhoto();
       renderBoard();
     } catch (error) { composeError.textContent = error.message; }
     finally { pinButton.disabled = false; pinButton.textContent = 'Épingler au mur'; }

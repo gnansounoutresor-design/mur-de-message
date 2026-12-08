@@ -41,6 +41,16 @@
     border-radius:6px; min-height:640px; position:relative; overflow:hidden;
     box-shadow: inset 0 0 60px rgba(0,0,0,0.35), 0 8px 30px rgba(0,0,0,0.4);
   }
+  .season-layer{position:absolute;inset:0;z-index:0;pointer-events:none;opacity:0;transition:opacity .3s ease;overflow:hidden}
+  .wall-root[data-theme]:not([data-theme="classic"]) .season-layer{opacity:1}
+  .season-garland{position:absolute;top:3px;left:3%;right:3%;height:28px;border-radius:0 0 50% 50%;border-bottom:4px solid #254b34;background:radial-gradient(circle at 8% 50%,#f8d66b 0 4px,transparent 5px),radial-gradient(circle at 22% 55%,#d94b4b 0 4px,transparent 5px),radial-gradient(circle at 38% 45%,#f8d66b 0 4px,transparent 5px),radial-gradient(circle at 54% 55%,#d94b4b 0 4px,transparent 5px),radial-gradient(circle at 70% 45%,#f8d66b 0 4px,transparent 5px),radial-gradient(circle at 86% 55%,#d94b4b 0 4px,transparent 5px),linear-gradient(180deg,transparent 55%,#2e6446 56% 75%,transparent 76%);filter:drop-shadow(0 4px 4px #0005)}
+  .season-icons{position:absolute;top:28px;right:18px;max-width:44%;font-size:30px;letter-spacing:4px;text-align:right;text-shadow:0 3px 6px #0005}
+  .season-snow{position:absolute;inset:0;background-image:radial-gradient(circle,#fff9 1px,transparent 2px),radial-gradient(circle,#fff7 1px,transparent 2px);background-size:42px 42px,70px 70px;background-position:0 0,20px 16px;animation:snow-fall 14s linear infinite;opacity:.55}
+  @keyframes snow-fall{to{background-position:20px 280px,0 310px}}
+  .wall-root[data-theme="new-year"] .season-garland{border-bottom-color:#94702c;background:radial-gradient(circle at 10% 50%,#fff 0 4px,transparent 5px),radial-gradient(circle at 28% 55%,#5ed1e6 0 4px,transparent 5px),radial-gradient(circle at 46% 45%,#f8d66b 0 4px,transparent 5px),radial-gradient(circle at 64% 55%,#5ed1e6 0 4px,transparent 5px),radial-gradient(circle at 82% 45%,#fff 0 4px,transparent 5px),linear-gradient(180deg,transparent 55%,#94702c 56% 75%,transparent 76%)}
+  .wall-root[data-theme="new-year"] .season-snow{opacity:.12}
+  .wall-root[data-theme="christmas"] .season-icons,.wall-root[data-theme="winter-holidays"] .season-icons{font-size:34px}
+  @media (prefers-reduced-motion: reduce){.season-snow{animation:none}}
   .header-tape{ text-align:center; padding:28px 20px 10px; position:relative; z-index:2; }
   .header-tape h1{
     font-family:'Caveat',cursive; font-weight:700; font-size:52px; color:var(--paper-cream);
@@ -79,6 +89,8 @@
   }
   .compose-note textarea::placeholder{color:#9a8c73;}
   .compose-footer{ display:flex; justify-content:space-between; align-items:center; margin-top:6px; }
+  .photo-picker{font-size:12px;font-weight:700;color:var(--wood);background:#eadfcf;border-radius:16px;padding:7px 10px;cursor:pointer;}
+  .photo-preview{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:11px;color:var(--ink-soft);}.photo-preview img{width:62px;height:48px;object-fit:cover;border-radius:6px;}.photo-preview button{border:0;background:none;color:var(--pin-red);cursor:pointer;font-size:11px;}
   .char-count{ font-size:11px; color:var(--ink-soft); }
   .pin-btn{
     font-weight:600; font-size:13px; background:var(--pin-red); color:#fff; border:none;
@@ -114,6 +126,7 @@
     box-shadow:0 2px 3px rgba(0,0,0,0.5);
   }
   .note-text{ font-family:'Caveat',cursive; font-size:20px; line-height:1.22; color:var(--ink); word-break:break-word; white-space:pre-wrap; }
+  .note-photo{display:block;width:100%;max-height:150px;object-fit:cover;border-radius:4px;margin:8px 0 3px;box-shadow:0 3px 8px rgba(0,0,0,.18);}
   .note.note-yellow{background:var(--note-yellow);}.note.note-mint{background:var(--note-mint);}.note.note-coral{background:var(--note-coral);}.note.note-sky{background:var(--note-sky);}.note.note-lav{background:var(--note-lav);}
   .note-author{ font-family:'Caveat',cursive; font-weight:700; font-size:15px; color:rgba(43,33,24,0.65); margin-top:6px; text-align:right; }
   .note-footer{ display:flex; justify-content:space-between; align-items:center; margin-top:8px; }
@@ -152,6 +165,7 @@
 <body>
 
 <div class="wall-root">
+  <div class="season-layer" aria-hidden="true"><div class="season-garland"></div><div class="season-icons" id="seasonIcons"></div><div class="season-snow"></div></div>
   <div class="header-tape">
     <h1>Mur de Messages</h1>
     <p>Un mur collaboratif : laisse un mot du jour sous un pseudo aléatoire et retrouve les messages des jours précédents.</p>
@@ -170,8 +184,11 @@
       <textarea id="composeInput" maxlength="220" placeholder="Ton message ici..."></textarea>
       <div class="compose-footer">
         <span class="char-count" id="charCount">0 / 220</span>
+        <label class="photo-picker" for="photoInput">📷 Photo</label>
+        <input class="sr-only" id="photoInput" type="file" accept="image/jpeg,image/png,image/webp">
         <button class="pin-btn" id="pinBtn">Épingler au mur</button>
       </div>
+      <div class="photo-preview" id="photoPreview" hidden><img alt="Aperçu de la photo choisie"><button type="button" id="removePhoto">Retirer</button></div>
       <div class="error-msg" id="errorMsg" role="alert"></div>
     </div>
   </div>
@@ -194,7 +211,7 @@
 </footer>
 
 <script src="/realtime.js?v=1" defer></script>
-<script src="/app.js?v=6" defer></script>
+<script src="/app.js?v=7" defer></script>
 <script src="/js/pwa.js?v=1" defer></script>
 </body>
 </html>
