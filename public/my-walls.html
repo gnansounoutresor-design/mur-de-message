@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#6b4a31">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/css/my-walls.css?v=1">
+  <title>Mes murs invités — Mur de Messages</title>
+</head>
+<body>
+  <main class="library-shell">
+    <a class="back-link" href="/">← Mur du jour</a>
+    <header>
+      <p class="eyebrow">RETROUVER FACILEMENT</p>
+      <h1>Mes murs invités</h1>
+      <p>Enregistre les liens reçus pour retrouver chaque mur après avoir fermé le site ou l’application.</p>
+    </header>
+
+    <section class="add-card" aria-labelledby="addTitle">
+      <h2 id="addTitle">Ajouter un lien</h2>
+      <form id="wallForm">
+        <label for="wallUrl">Lien du mur</label>
+        <input id="wallUrl" type="url" placeholder="https://mur-message.vercel.app/mon-mur" required>
+        <label for="wallName">Nom (facultatif)</label>
+        <input id="wallName" type="text" maxlength="60" placeholder="Mur de la famille">
+        <button class="primary" type="submit">Enregistrer dans Mes murs</button>
+      </form>
+      <p class="status" id="status" role="status" aria-live="polite"></p>
+    </section>
+
+    <section aria-labelledby="savedTitle">
+      <div class="section-heading"><h2 id="savedTitle">Mes invitations</h2><span id="count"></span></div>
+      <div id="wallList" class="wall-list"></div>
+    </section>
+
+    <section class="app-card" aria-labelledby="appTitle">
+      <div>
+        <p class="eyebrow">SUR TON TÉLÉPHONE</p>
+        <h2 id="appTitle">Retrouve tes murs dans l’application</h2>
+        <p>Installe l’application Android, puis utilise « Mes murs invités ». Un lien enregistré depuis cette page peut aussi être ouvert directement dans l’app.</p>
+      </div>
+      <a class="primary" href="https://github.com/gnansounoutresor-design/mur-de-message-mobile" target="_blank" rel="noopener">Télécharger l’application</a>
+    </section>
+
+    <footer><a href="/conditions.html">Conditions</a><a href="/confidentialite.html">Confidentialité</a><a href="/mentions-legales.html">Mentions légales</a></footer>
+  </main>
+  <script src="/js/wall-library.js?v=1"></script>
+  <script src="/js/my-walls.js?v=1"></script>
+</body>
+</html>

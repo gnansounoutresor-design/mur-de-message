@@ -11,6 +11,7 @@
   const composeError = document.getElementById('composeError');
   const loadOlderButton = document.getElementById('loadOlder');
   const shareButton = document.getElementById('shareWall');
+  const saveWallAppButton = document.getElementById('saveWallApp');
   const messages = new Map();
   const reactionEmojis = ['❤️','😂','😮','😢','😡','👍','🎉'];
   let visitorToken = '';
@@ -65,6 +66,7 @@
       if (error.message.includes('suspendu') || error.message.includes('introuvable')) {
         compose.hidden = true;
         shareButton.hidden = true;
+        if (saveWallAppButton) saveWallAppButton.hidden = true;
         wallStatus.textContent = error.message;
       }
     } finally { syncingAppearance = false; }
@@ -84,6 +86,7 @@
     wallStatus.textContent = '';
     compose.hidden = false;
     shareButton.hidden = false;
+    if (saveWallAppButton) saveWallAppButton.hidden = false;
     composePseudo.textContent = window.wallPseudonym || '…';
   }
   function encodeCursor(tuple) {
@@ -238,7 +241,7 @@
         const response = await fetch(`/api/public-walls/${encodeURIComponent(slug)}/messages?${params}`, { headers: headers(), cache: 'no-store' });
         if (!response.ok) {
           const message = await responseError(response);
-          if (response.status === 410) { compose.hidden = true; shareButton.hidden = true; wallStatus.textContent = message; }
+          if (response.status === 410) { compose.hidden = true; shareButton.hidden = true; if (saveWallAppButton) saveWallAppButton.hidden = true; wallStatus.textContent = message; }
           throw new Error(message);
         }
         const data = await response.json();
@@ -299,6 +302,13 @@
     const url = window.location.href;
     try { await navigator.clipboard.writeText(url); shareButton.textContent = 'Lien copié'; window.setTimeout(() => { shareButton.textContent = 'Partager ce mur'; }, 1800); }
     catch { wallStatus.textContent = 'Copie le lien affiché dans la barre d’adresse.'; }
+  });
+  if (saveWallAppButton) saveWallAppButton.addEventListener('click', () => {
+    const url = window.location.href;
+    if (window.MurWallLibrary) window.MurWallLibrary.save(url, wallTitle.textContent || 'Mur invité');
+    saveWallAppButton.textContent = 'Mur enregistré ✓';
+    saveWallAppButton.setAttribute('aria-label', 'Mur enregistré dans Mes murs');
+    window.setTimeout(() => { window.location.href = window.MurWallLibrary?.appLink(url) || url; }, 250);
   });
 
   async function initialize() {

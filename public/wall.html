@@ -12,7 +12,8 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="stylesheet" href="/css/personal-wall.css?v=3">
   <script src="/realtime.js?v=1" defer></script>
-  <script src="/js/personal-wall.js?v=5" defer></script>
+  <script src="/js/wall-library.js?v=1" defer></script>
+  <script src="/js/personal-wall.js?v=6" defer></script>
   <script src="/js/pwa.js?v=1" defer></script>
 </head>
 <body>
@@ -22,7 +23,11 @@
       <p class="eyebrow">MUR PERSONNEL</p>
       <h1 id="wallTitle">Chargement du mur…</h1>
       <p>Un espace public pour laisser un mot, sans créer de compte.</p>
-      <button class="share-button" id="shareWall" type="button" hidden>Partager ce mur</button>
+      <div class="wall-entry-actions">
+        <button class="share-button" id="shareWall" type="button" hidden>Partager ce mur</button>
+        <button class="share-button" id="saveWallApp" type="button" hidden>Enregistrer dans Mes murs</button>
+        <a class="share-button" href="/my-walls.html">Mes murs invités</a>
+      </div>
     </header>
 
     <section class="compose" id="compose" hidden aria-labelledby="composeTitle">
