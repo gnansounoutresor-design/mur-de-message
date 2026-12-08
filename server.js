@@ -268,6 +268,11 @@ app.use('/api', async (req, res, next) => {
 });
 
 const publicDirectory = path.join(__dirname, 'public');
+app.get('/download/mur-de-messages.apk', (req, res, next) => {
+  res.download(path.join(publicDirectory, 'download', 'mur-de-messages.apk'), 'mur-de-messages.apk', {
+    headers: { 'Content-Type': 'application/vnd.android.package-archive' },
+  }, (error) => error && next(error));
+});
 app.use(express.static(publicDirectory, {
   etag: true,
   maxAge: '1h',
