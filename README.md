@@ -87,6 +87,7 @@ Vider les données du navigateur crée un nouveau pseudo. Le pseudo n’est pas 
 | `GET` | `/api/walls` | Date actuelle du mur et fuseau configuré |
 | `GET` | `/<ADMIN_PANEL_PATH>/api/theme` | Catalogue et réglage du thème du mur général (admin seulement) |
 | `PATCH` | `/<ADMIN_PANEL_PATH>/api/theme` | Active le mode automatique ou force un thème (admin seulement) |
+| `GET/PATCH` | `/<ADMIN_PANEL_PATH>/api/site-notice` | Affiche ou masque le message d’information global (admin seulement) |
 | `GET` | `/api/messages?date=YYYY-MM-DD&limit=30&cursor=…` | Page d’un mur, au plus 50 messages |
 | `POST` | `/api/messages` | Crée `{ "text": "…", "photoData": "data:image/jpeg;base64,…" }` sous le pseudo du navigateur (texte ou photo) |
 | `POST` | `/api/messages/:id/like` | Réagit au message avec `X-Visitor-Token` |

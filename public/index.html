@@ -60,6 +60,7 @@
   }
   .header-tape p{ font-size:13px; letter-spacing:.04em; color:#f1e4c8; margin:12px 0 0; opacity:.85; }
   .header-tape .theme-label{display:inline-flex;align-items:center;gap:6px;margin:8px 0 0;padding:5px 10px;border:1px solid rgba(255,255,255,.22);border-radius:999px;background:rgba(43,33,24,.45);font-size:12px;color:#fff0c9;opacity:.95;}
+  .site-notice{max-width:680px;margin:14px auto 0;padding:11px 14px;border:1px solid #e0b25d;border-radius:10px;background:#fff4cc;color:#4d321c;font-weight:650;box-shadow:0 5px 15px #0002}
   .header-tape .api-tag{ font-size:11px; color:#f1e4c8; opacity:.55; margin-top:4px; }
   .wall-controls{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:16px;padding:10px 20px 20px;color:#fbf6ea;font-size:13px;}
   .wall-quick-actions{display:flex;justify-content:center;gap:10px;flex-wrap:wrap;margin:14px auto 0;}
@@ -173,6 +174,7 @@
     <h1>Mur de Messages</h1>
     <p>Un mur collaboratif : laisse un mot du jour sous un pseudo aléatoire et retrouve les messages des jours précédents.</p>
     <p class="theme-label" id="themeLabel" aria-live="polite">📌 Classique</p>
+    <div class="site-notice" id="siteNotice" role="status" aria-live="polite" hidden></div>
   </div>
 
   <section class="wall-controls" aria-label="Identité et archives du mur">

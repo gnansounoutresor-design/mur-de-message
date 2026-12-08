@@ -152,6 +152,12 @@ async function initializeDatabase() {
       theme_id TEXT NOT NULL DEFAULT 'classic',
       updated_at INTEGER NOT NULL
     )`,
+    `CREATE TABLE IF NOT EXISTS site_notice (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+      message TEXT NOT NULL DEFAULT '',
+      updated_at INTEGER NOT NULL
+    )`,
   ], 'write');
 
   const columns = await db.execute('PRAGMA table_info(messages)');
@@ -208,6 +214,7 @@ async function initializeDatabase() {
     'CREATE INDEX IF NOT EXISTS reports_message_idx ON reports(message_id, created_at DESC)',
     'CREATE INDEX IF NOT EXISTS admin_audit_created_idx ON admin_audit_log(created_at DESC)',
     { sql: 'INSERT OR IGNORE INTO global_wall_theme (id, mode, theme_id, updated_at) VALUES (1, \'auto\', \'classic\', ?)', args: [Date.now()] },
+    { sql: 'INSERT OR IGNORE INTO site_notice (id, enabled, message, updated_at) VALUES (1, 0, \'\', ?)', args: [Date.now()] },
     { sql: 'INSERT OR IGNORE INTO moderation_settings (id, blocked_words, updated_at) VALUES (1, \'[]\', ?)', args: [Date.now()] },
   ], 'write');
 }
@@ -356,6 +363,11 @@ async function getGlobalThemeConfig(date) {
     scheduledThemeId: scheduledGlobalThemeId(date),
     theme: globalThemeById.get(selectedThemeId) || globalThemeById.get('classic'),
   };
+}
+async function getSiteNotice() {
+  const result = await db.execute('SELECT enabled, message, updated_at FROM site_notice WHERE id = 1');
+  const row = result.rows[0] || { enabled: 0, message: '', updated_at: 0 };
+  return { enabled: Number(row.enabled) === 1, message: String(row.message || ''), updatedAt: Number(row.updated_at || 0) };
 }
 function normalizeWallAppearance(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -605,7 +617,7 @@ const wallRequests=document.getElementById('wallRequests'), requestStatus=docume
 const personalWalls=document.getElementById('personalWalls'), wallStatus=document.getElementById('wallStatus');
 const wallModeration=document.getElementById('wallModeration'), wallModerationTitle=document.getElementById('wallModerationTitle'), wallModerationMessages=document.getElementById('wallModerationMessages');
 let themeMode, themeSelect, themeStatus, themePreview, themePreviewNote, themeCatalog=[];
-let statsValues, statsStatus, reportsList, reportsStatus, moderationWords, moderationStatus;
+let statsValues, statsStatus, reportsList, reportsStatus, moderationWords, moderationStatus, noticeMessage, noticeEnabled, noticeStatus;
 function ensureThemePanel(){
  if(document.getElementById('themeCard')) return;
  const style=document.createElement('style');style.textContent='.stats-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}.stat{padding:14px;border:1px solid #d9cdb6;border-radius:10px;background:#fffdf7}.stat strong{display:block;font-size:25px;color:#6b4a31}.report-entry{border-top:1px solid #d9cdb6;padding:13px 0}.report-entry p{margin:4px 0}.report-entry .report-text{white-space:pre-wrap;overflow-wrap:anywhere}.report-entry.actioned,.report-entry.dismissed{opacity:.65}';document.head.append(style);
@@ -615,7 +627,8 @@ function ensureThemePanel(){
  const statsCard=document.createElement('section');statsCard.id='statsCard';statsCard.className='card wide-card';statsCard.innerHTML='<div class="section-title"><div><h2>Vue d’ensemble</h2><p class="meta">Les chiffres utiles pour surveiller le mur.</p></div><button type="button" id="refreshStats">Actualiser</button></div><p class="status" id="statsStatus" role="status"></p><div class="stats-grid" id="statsValues"></div>';
  const reportsCard=document.createElement('section');reportsCard.id='reportsCard';reportsCard.className='card wide-card';reportsCard.innerHTML='<div class="section-title"><div><h2>Signalements</h2><p class="meta">Examine les messages signalés par les visiteurs.</p></div><button type="button" id="refreshReports">Actualiser</button></div><p class="status" id="reportsStatus" role="status"></p><div id="reportsList"></div>';
  const moderationCard=document.createElement('section');moderationCard.id='moderationCard';moderationCard.className='card wide-card';moderationCard.innerHTML='<div class="section-title"><div><h2>Filtre de modération</h2><p class="meta">Un mot par ligne ou séparé par des virgules. Les visiteurs ne voient jamais cette liste.</p></div><button type="button" id="saveModeration">Enregistrer</button></div><textarea id="moderationWords" placeholder="mot à bloquer\nautre terme"></textarea><p class="status" id="moderationStatus" role="status"></p>';
- panel.prepend(card);panel.append(statsCard,reportsCard,moderationCard);
+ const noticeCard=document.createElement('section');noticeCard.id='noticeCard';noticeCard.className='card wide-card';noticeCard.innerHTML='<div class="section-title"><div><h2>Message d’information du site</h2><p class="meta">Affiche une courte annonce sur le mur général, par exemple pendant une maintenance.</p></div><button type="button" id="refreshNotice">Actualiser</button></div><label><input type="checkbox" id="noticeEnabled"> Afficher le message</label><textarea id="noticeMessage" maxlength="240" placeholder="Le site est temporairement suspendu pour maintenance."></textarea><div class="row"><button type="button" id="saveNotice">Enregistrer le message</button></div><p class="status" id="noticeStatus" role="status"></p>';
+ panel.prepend(card);panel.append(statsCard,reportsCard,moderationCard,noticeCard);
  const grid=document.createElement('div');grid.className='admin-grid';[...panel.children].filter(element=>element!==card).forEach(element=>grid.append(element));panel.append(grid);
  themeMode=document.getElementById('themeMode'); themeSelect=document.getElementById('themeSelect'); themeStatus=document.getElementById('themeStatus'); themePreview=document.getElementById('themePreview'); themePreviewNote=document.getElementById('themePreviewNote');
  themeMode.addEventListener('change',()=>{themeSelect.disabled=themeMode.value==='auto';previewTheme(themeCatalog.find(theme=>theme.id===themeSelect.value))});
@@ -624,11 +637,14 @@ function ensureThemePanel(){
  document.getElementById('saveTheme').addEventListener('click',saveTheme);
  statsValues=document.getElementById('statsValues');statsStatus=document.getElementById('statsStatus');reportsList=document.getElementById('reportsList');reportsStatus=document.getElementById('reportsStatus');moderationWords=document.getElementById('moderationWords');moderationStatus=document.getElementById('moderationStatus');
  document.getElementById('refreshStats').addEventListener('click',loadStats);document.getElementById('refreshReports').addEventListener('click',loadReports);document.getElementById('saveModeration').addEventListener('click',saveModeration);
+ noticeMessage=document.getElementById('noticeMessage');noticeEnabled=document.getElementById('noticeEnabled');noticeStatus=document.getElementById('noticeStatus');document.getElementById('refreshNotice').addEventListener('click',loadNotice);document.getElementById('saveNotice').addEventListener('click',saveNotice);
 }
 function previewTheme(theme){if(!theme||!themePreview)return;themePreview.style.backgroundColor=theme.background;themePreview.style.borderColor=theme.frame;themePreviewNote.style.backgroundColor=theme.note;themePreviewNote.style.color=theme.text;themePreviewNote.textContent=theme.icon+' '+theme.label}
 function populateThemes(themes){themeCatalog=themes||[];themeSelect.replaceChildren();themeCatalog.forEach(theme=>{const option=document.createElement('option');option.value=theme.id;option.textContent=theme.icon+' '+theme.label+' · '+theme.period;themeSelect.append(option)})}
 async function loadThemeSettings(){ensureThemePanel();themeStatus.textContent='Chargement…';try{const data=await request('/theme');populateThemes(data.themes);themeMode.value=data.mode;themeSelect.value=data.mode==='manual'?data.selectedThemeId:data.scheduledThemeId;themeSelect.disabled=data.mode==='auto';previewTheme(data.theme);themeStatus.textContent=data.mode==='auto'?'Automatique : '+data.theme.label+' pour aujourd’hui.':'Thème forcé : '+data.theme.label+'.'}catch(error){themeStatus.textContent=error.message}}
 async function saveTheme(){const button=document.getElementById('saveTheme');button.disabled=true;themeStatus.textContent='Enregistrement…';try{const data=await request('/theme',{method:'PATCH',body:JSON.stringify({mode:themeMode.value,themeId:themeSelect.value})});populateThemes(data.themes);themeMode.value=data.mode;themeSelect.value=data.selectedThemeId;themeSelect.disabled=data.mode==='auto';previewTheme(data.theme);themeStatus.textContent='Thème du mur général mis à jour.'}catch(error){themeStatus.textContent=error.message}finally{button.disabled=false}}
+async function loadNotice(){ensureThemePanel();noticeStatus.textContent='Chargement…';try{const data=await request('/site-notice');noticeEnabled.checked=data.enabled;noticeMessage.value=data.message;noticeStatus.textContent=data.enabled?'Message affiché sur le mur général.':'Message masqué.'}catch(error){noticeStatus.textContent=error.message}}
+async function saveNotice(){const button=document.getElementById('saveNotice');button.disabled=true;noticeStatus.textContent='Enregistrement…';try{const data=await request('/site-notice',{method:'PATCH',body:JSON.stringify({enabled:noticeEnabled.checked,message:noticeMessage.value})});noticeEnabled.checked=data.enabled;noticeMessage.value=data.message;noticeStatus.textContent=data.enabled?'Message affiché sur le mur général.':'Message masqué.'}catch(error){noticeStatus.textContent=error.message}finally{button.disabled=false}}
 const escapeText=value=>String(value).replace(/[&<>"']/g, char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 async function request(path,options={}){const response=await fetch(API+path,{credentials:'same-origin',...options,headers:{...(options.headers||{}),...(options.body?{'Content-Type':'application/json'}:{})}});if(!response.ok){let message='Erreur '+response.status;try{message=(await response.json()).error||message}catch{}throw new Error(message)}return response.status===204?null:response.json()}
 function showCard(message,afterChange=loadMessages){const card=document.createElement('article');card.className='card'+(message.deleted_at?' deleted':'');card.innerHTML='<p class="meta">'+escapeText(message.author)+' · '+escapeText(new Date(message.ts).toLocaleString('fr-FR'))+' · '+escapeText(message.wall_date)+(message.deleted_at?' · retiré':'')+'</p><textarea maxlength="220" aria-label="Texte du message">'+escapeText(message.text)+'</textarea><div class="row"><button type="button" data-action="save">Enregistrer</button><button type="button" class="danger" data-action="delete">'+(message.deleted_at?'Restaurer':'Retirer du mur')+'</button></div>';
@@ -644,7 +660,7 @@ async function loadStats(){if(!statsValues)return;statsStatus.textContent='Charg
 async function loadReports(){if(!reportsList)return;reportsStatus.textContent='Chargement…';reportsList.replaceChildren();try{const data=await request('/reports');if(!data.reports.length){reportsStatus.textContent='Aucun signalement.';return}reportsStatus.textContent='';for(const item of data.reports){const entry=document.createElement('article');entry.className='report-entry '+item.status;const reasonLabels={spam:'Spam',harassment:'Harcèlement',illegal:'Contenu illégal','personal-data':'Données personnelles',other:'Autre'};entry.innerHTML='<p class="meta">'+escapeText(reasonLabels[item.reason]||item.reason)+' · '+escapeText(new Date(item.created_at).toLocaleString('fr-FR'))+' · '+escapeText(item.wall_title||'Mur général')+' · '+escapeText(item.status)+'</p><p><strong>'+escapeText(item.author)+'</strong></p><p class="report-text">'+escapeText(item.text||'Photo publiée')+'</p>';if(item.photo_data){const image=document.createElement('img');image.src=item.photo_data;image.alt='Photo jointe au message signalé';image.style.cssText='display:block;max-width:220px;max-height:150px;object-fit:cover;border-radius:8px;margin:8px 0';entry.append(image)}if(item.status==='open'){const controls=document.createElement('div');controls.className='row';for(const [decision,label] of [['dismiss','Classer sans suite'],['hide','Retirer le message']]){const button=document.createElement('button');button.type='button';button.textContent=label;if(decision==='hide')button.className='danger';button.addEventListener('click',async()=>{button.disabled=true;try{await request('/reports/'+encodeURIComponent(item.id),{method:'PATCH',body:JSON.stringify({decision})});await Promise.all([loadReports(),loadStats(),loadMessages()])}catch(error){reportsStatus.textContent=error.message;button.disabled=false}});controls.append(button)}entry.append(controls)}reportsList.append(entry)}}catch(error){reportsStatus.textContent=error.message}}
 async function loadModeration(){if(!moderationWords)return;try{const data=await request('/moderation');moderationWords.value=(data.blockedWords||[]).join('\n')}catch(error){moderationStatus.textContent=error.message}}
 async function saveModeration(){const button=document.getElementById('saveModeration');button.disabled=true;moderationStatus.textContent='Enregistrement…';try{const data=await request('/moderation',{method:'PATCH',body:JSON.stringify({blockedWords:moderationWords.value.split(/[\n,]/)})});moderationWords.value=(data.blockedWords||[]).join('\n');moderationStatus.textContent='Filtre enregistré.'}catch(error){moderationStatus.textContent=error.message}finally{button.disabled=false}}
-async function checkSession(){try{const data=await request('/session');if(data.authenticated){login.hidden=true;panel.hidden=false;dateInput.value=data.today;dateInput.max=data.today;await Promise.all([loadMessages(),loadWallRequests(),loadPersonalWalls(),loadThemeSettings(),loadStats(),loadReports(),loadModeration()])}}catch{}}
+async function checkSession(){try{const data=await request('/session');if(data.authenticated){login.hidden=true;panel.hidden=false;dateInput.value=data.today;dateInput.max=data.today;await Promise.all([loadMessages(),loadWallRequests(),loadPersonalWalls(),loadThemeSettings(),loadNotice(),loadStats(),loadReports(),loadModeration()])}}catch{}}
 login.addEventListener('submit',async event=>{event.preventDefault();status.textContent='';try{await request('/login',{method:'POST',body:JSON.stringify({password:new FormData(login).get('password')})});login.reset();await checkSession()}catch(error){status.textContent=error.message;login.reset()}});
 document.getElementById('refresh').addEventListener('click',loadMessages);document.getElementById('refreshRequests').addEventListener('click',loadWallRequests);document.getElementById('refreshWalls').addEventListener('click',loadPersonalWalls);document.getElementById('logout').addEventListener('click',async()=>{try{await request('/logout',{method:'POST'})}finally{panel.hidden=true;login.hidden=false;status.textContent='Session fermée.'}});dateInput.addEventListener('change',loadMessages);checkSession();
 </script></body></html>`;
@@ -764,6 +780,7 @@ app.get('/api/walls', route(async (req, res) => {
     themeMode: themeConfig.mode,
     selectedThemeId: themeConfig.selectedThemeId,
     scheduledThemeId: themeConfig.scheduledThemeId,
+    notice: await getSiteNotice(),
   });
 }));
 
@@ -1428,6 +1445,24 @@ if (adminEnabled) {
     await publishRealtimeEvent(topic);
     const config = await getGlobalThemeConfig(wallDateAt(now));
     res.set('Cache-Control', 'no-store').json({ ...config, themes: globalThemeCatalog });
+  }));
+
+  app.get(`${adminApiPath}/site-notice`, route(async (req, res) => {
+    if (rejectAdminRequest(req, res)) return;
+    res.set('Cache-Control', 'no-store').json(await getSiteNotice());
+  }));
+
+  app.patch(`${adminApiPath}/site-notice`, route(async (req, res) => {
+    if (rejectAdminRequest(req, res)) return;
+    if (!sameOriginRequest(req)) return res.status(403).json({ error: 'Requête refusée.' });
+    const enabled = req.body?.enabled === true;
+    const message = typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 240) : '';
+    if (enabled && !message) return res.status(400).json({ error: 'Écris un message avant de l’afficher.' });
+    const now = Date.now();
+    await db.execute({ sql: 'INSERT INTO site_notice (id, enabled, message, updated_at) VALUES (1, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled, message = excluded.message, updated_at = excluded.updated_at', args: [enabled ? 1 : 0, message, now] });
+    await writeAdminAudit('site-notice.update', 'site-notice', { enabled, length: message.length });
+    await publishRealtimeEvent(`daily:${wallDateAt(now)}`);
+    res.set('Cache-Control', 'no-store').json(await getSiteNotice());
   }));
 
   app.get(`${adminApiPath}/moderation`, route(async (req, res) => {

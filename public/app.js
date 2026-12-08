@@ -10,6 +10,7 @@
   const archiveNotice = document.getElementById('archiveNotice');
   const wallRoot = document.querySelector('.wall-root');
   const themeLabel = document.getElementById('themeLabel');
+  const siteNotice = document.getElementById('siteNotice');
   const seasonIcons = document.getElementById('seasonIcons');
   const loadOlderButton = document.getElementById('loadOlder');
   const shareButton = document.getElementById('shareWall');
@@ -73,12 +74,20 @@
     if(themeLabel) themeLabel.textContent = `${theme.icon || '📌'} ${theme.label || 'Classique'} · ${theme.period || ''}`;
   }
 
+  function applySiteNotice(notice){
+    if(!siteNotice) return;
+    const message = notice && notice.enabled && typeof notice.message === 'string' ? notice.message.trim() : '';
+    siteNotice.textContent = message;
+    siteNotice.hidden = !message;
+  }
+
   async function loadGlobalTheme(date){
     const query = date ? `?date=${encodeURIComponent(date)}` : '';
     const res = await fetch(`/api/walls${query}`, { cache:'no-store' });
     if(!res.ok) throw new Error(await responseError(res));
     const data = await res.json();
     applyTheme(data.theme);
+    applySiteNotice(data.notice);
     return data;
   }
 
@@ -95,6 +104,7 @@
     if(!res.ok) throw new Error(await responseError(res));
     const info = await res.json();
     applyTheme(info.theme);
+    applySiteNotice(info.notice);
     const wasShowingToday = !today || wallDate.value === today;
     const hadSelectedDate = Boolean(wallDate.value);
     today = info.today;
