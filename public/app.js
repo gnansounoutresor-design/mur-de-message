@@ -37,6 +37,13 @@
   let unsubscribeRealtime = null;
   let photoData = null;
 
+  document.addEventListener('contextmenu', event => {
+    if (event.target instanceof Element && event.target.closest('.note-photo, .photo-preview img')) event.preventDefault();
+  });
+  document.addEventListener('dragstart', event => {
+    if (event.target instanceof Element && event.target.closest('.note-photo, .photo-preview img')) event.preventDefault();
+  });
+
   function getVisitorToken(){
     try{
       let token = localStorage.getItem('mur-visitor-token');
