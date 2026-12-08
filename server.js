@@ -1174,7 +1174,7 @@ app.get('/api/messages', route(async (req, res) => {
   const syncBaseline = Date.now();
   const requestedLimit = Number.parseInt(req.query.limit, 10);
   const limit = Number.isInteger(requestedLimit) ? Math.max(1, Math.min(requestedLimit, 50)) : pageSize;
-  let before = { likes: null, ts: null, id: null };
+  let before = { sortScore: null, ts: null, id: null };
   if (req.query.cursor) {
     try {
       const decoded = JSON.parse(Buffer.from(String(req.query.cursor), 'base64url').toString('utf8'));
