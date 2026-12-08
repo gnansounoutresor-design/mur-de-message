@@ -30,6 +30,7 @@
     --note-sky:#a8c8e8; --note-lav:#cdb8e8; --paper-cream:#fbf6ea;
   }
   *{box-sizing:border-box;}
+  [hidden]{display:none !important;}
   body{margin:0; padding:24px; background:#221a13; display:flex; flex-direction:column; align-items:center;}
   .wall-root{
     font-family:'Inter',sans-serif; color:var(--ink); max-width:900px; width:100%;
@@ -89,7 +90,8 @@
   }
   .compose-note textarea::placeholder{color:#9a8c73;}
   .compose-footer{ display:flex; justify-content:space-between; align-items:center; margin-top:6px; }
-  .photo-picker{font-size:12px;font-weight:700;color:var(--wood);background:#eadfcf;border-radius:16px;padding:7px 10px;cursor:pointer;}
+  .photo-picker{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:700;color:var(--wood);background:#eadfcf;border-radius:16px;padding:7px 10px;cursor:pointer;white-space:nowrap;}
+  .photo-preview[hidden]{display:none !important;}
   .photo-preview{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:11px;color:var(--ink-soft);}.photo-preview img{width:62px;height:48px;object-fit:cover;border-radius:6px;}.photo-preview button{border:0;background:none;color:var(--pin-red);cursor:pointer;font-size:11px;}
   .char-count{ font-size:11px; color:var(--ink-soft); }
   .pin-btn{
@@ -211,7 +213,7 @@
 </footer>
 
 <script src="/realtime.js?v=1" defer></script>
-<script src="/app.js?v=7" defer></script>
+<script src="/app.js?v=8" defer></script>
 <script src="/js/pwa.js?v=1" defer></script>
 </body>
 </html>

@@ -56,7 +56,8 @@ h1::after { content: attr(data-decoration-icon); }
 .compose textarea { display: block; width: 100%; min-height: 74px; resize: vertical; border: 0; border-bottom: 1px dashed rgb(43 33 24 / 25%); border-radius: 0; padding: 4px 0 8px; background: transparent; color: var(--ink); font: 22px/1.25 'Caveat', cursive; }
 .compose textarea::placeholder { color: #9a8c73; }
 .compose-footer { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 9px; color: var(--ink-soft); font-size: 11px; }
-.photo-picker { border-radius: 16px; padding: 7px 10px; background: #eadfcf; color: var(--wall-frame); cursor: pointer; font-size: 12px; font-weight: 700; }
+.photo-picker { display: inline-flex; align-items: center; gap: 4px; border-radius: 16px; padding: 7px 10px; background: #eadfcf; color: var(--wall-frame); cursor: pointer; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.photo-preview[hidden] { display: none !important; }
 .photo-preview { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--ink-soft); font-size: 11px; }.photo-preview img { width: 62px; height: 48px; border-radius: 6px; object-fit: cover; }.photo-preview button { border: 0; background: none; color: var(--wall-pin); cursor: pointer; font-size: 11px; }
 .pin-button:disabled, button:disabled { opacity: .55; cursor: wait; }
 .error { min-height: 1.2em; margin: 7px 0 0; color: #a62f3a; font-size: 11px; }
