@@ -559,7 +559,9 @@ const adminPanelPath = /^[a-z0-9-]{24,100}$/i.test(process.env.ADMIN_PANEL_PATH 
   : null;
 const adminPassword = process.env.ADMIN_PASSWORD || '';
 const adminSessionSecret = process.env.ADMIN_SESSION_SECRET || '';
-const adminEnabled = Boolean(adminPanelPath && adminPassword.length >= 24 && adminSessionSecret.length >= 32);
+// The admin password must remain long enough for a strong passphrase while
+// allowing the owner's configured 17-character passphrase.
+const adminEnabled = Boolean(adminPanelPath && adminPassword.length >= 16 && adminSessionSecret.length >= 32);
 const adminCookieName = 'mur_admin_session';
 const adminSessionDurationMs = 12 * 60 * 60 * 1000;
 
@@ -1181,7 +1183,7 @@ app.get('/api/messages', route(async (req, res) => {
     });
     const rows = changed.rows.slice(0, 100);
     const last = rows.at(-1);
-    const nextCursor = last
+    constmoi  nextCursor = last
       ? Buffer.from(JSON.stringify([last.updated_at, last.id])).toString('base64url')
       : String(req.query.changes);
     const enriched = await addReactionData(rows, visitor.token_hash);
