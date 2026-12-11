@@ -4,6 +4,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const express = require('express');
 const { createClient } = require('@libsql/client');
+const { createAdminAuth } = require('./admin-auth');
 
 const app = express();
 app.set('trust proxy', process.env.VERCEL || process.env.TRUST_PROXY === '1' ? 1 : false);
@@ -554,56 +555,11 @@ async function getMessageRealtimeTopic(messageId) {
   return row.wall_id ? `wall:${row.slug}` : `daily:${row.wall_date}`;
 }
 
-const adminPanelPath = /^[a-z0-9-]{24,100}$/i.test(process.env.ADMIN_PANEL_PATH || '')
-  ? `/${process.env.ADMIN_PANEL_PATH}`
-  : null;
-const adminPassword = process.env.ADMIN_PASSWORD || '';
-const adminSessionSecret = process.env.ADMIN_SESSION_SECRET || '';
-// The admin password must remain long enough for a strong passphrase while
-// allowing the owner's configured 17-character passphrase.
-const adminEnabled = Boolean(adminPanelPath && adminPassword.length >= 16 && adminSessionSecret.length >= 32);
-const adminCookieName = 'mur_admin_session';
-const adminSessionDurationMs = 12 * 60 * 60 * 1000;
-
-function safeEqualText(left, right) {
-  const a = Buffer.from(String(left));
-  const b = Buffer.from(String(right));
-  return a.length === b.length && a.length > 0 && crypto.timingSafeEqual(a, b);
-}
-
-function signAdminExpiry(expiry) {
-  return crypto.createHmac('sha256', adminSessionSecret).update(String(expiry)).digest('base64url');
-}
-
-function readAdminCookie(req) {
-  const raw = req.headers.cookie || '';
-  const cookie = raw.split(';').map((part) => part.trim()).find((part) => part.startsWith(`${adminCookieName}=`));
-  return cookie ? cookie.slice(adminCookieName.length + 1) : '';
-}
-
-function hasAdminSession(req) {
-  if (!adminEnabled) return false;
-  const [expiryText, signature, ...extra] = readAdminCookie(req).split('.');
-  const expiry = Number(expiryText);
-  if (extra.length || !Number.isSafeInteger(expiry) || expiry <= Date.now() || typeof signature !== 'string') return false;
-  return safeEqualText(signature, signAdminExpiry(expiry));
-}
-
-function sameOriginRequest(req) {
-  const origin = req.get('Origin');
-  if (!origin) return false;
-  try {
-    const parsed = new URL(origin);
-    return parsed.host === req.get('host') && (parsed.protocol === 'https:' || parsed.protocol === 'http:');
-  } catch {
-    return false;
-  }
-}
-
-function adminCookie(expiry) {
-  const secure = process.env.VERCEL ? '; Secure' : '';
-  return `${adminCookieName}=${expiry}.${signAdminExpiry(expiry)}; HttpOnly; SameSite=Strict; Path=${adminPanelPath}; Max-Age=${Math.floor(adminSessionDurationMs / 1000)}${secure}`;
-}
+const adminAuth = createAdminAuth(process.env);
+const { panelPath: adminPanelPath, password: adminPassword, enabled: adminEnabled,
+  cookieName: adminCookieName, sessionDurationMs: adminSessionDurationMs,
+  safeEqualText, hasSession: hasAdminSession, sameOrigin: sameOriginRequest,
+  cookie: adminCookie, clearCookie: clearAdminCookie } = adminAuth;
 
 function adminDocument(apiBase) {
   return `<!doctype html>
@@ -1415,10 +1371,9 @@ if (adminEnabled) {
 
   app.post(`${adminApiPath}/logout`, (req, res) => {
     if (!sameOriginRequest(req)) return res.status(403).json({ error: 'Requête refusée.' });
-    const secure = process.env.VERCEL ? '; Secure' : '';
     res.set({
       'Cache-Control': 'no-store',
-      'Set-Cookie': `${adminCookieName}=; HttpOnly; SameSite=Strict; Path=${adminPanelPath}; Max-Age=0${secure}`,
+      'Set-Cookie': clearAdminCookie(),
     }).status(204).end();
   });
 
