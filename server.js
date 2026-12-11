@@ -1183,7 +1183,7 @@ app.get('/api/messages', route(async (req, res) => {
     });
     const rows = changed.rows.slice(0, 100);
     const last = rows.at(-1);
-    constmoi  nextCursor = last
+    const nextCursor = last
       ? Buffer.from(JSON.stringify([last.updated_at, last.id])).toString('base64url')
       : String(req.query.changes);
     const enriched = await addReactionData(rows, visitor.token_hash);
