@@ -1,0 +1,10 @@
+{
+  "$schema": "https://developers.cloudflare.com/workers/wrangler.json",
+  "name": "mur-message-edge",
+  "main": "cloudflare/worker.js",
+  "compatibility_date": "2026-12-17",
+  "workers_dev": true,
+  "vars": {
+    "ORIGIN_URL": "https://mur-message.vercel.app"
+  }
+}

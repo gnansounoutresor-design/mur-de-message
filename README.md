@@ -49,6 +49,17 @@ Le lien « Créer un mur » ouvre un formulaire court sans e-mail : nom, occasio
 
 En production, l’application refuse de démarrer sans les deux variables Turso, plutôt que d’écrire les messages sur le système de fichiers éphémère d’une fonction.
 
+### Façade Cloudflare (migration sans interruption)
+
+Le fichier `cloudflare/worker.js` permet d’exposer le site derrière Cloudflare tout en conservant Vercel comme origine et Turso comme base de données. Il ne duplique ni ne déplace aucune donnée. Pour le publier avec Wrangler :
+
+```sh
+npx wrangler login
+npx wrangler deploy
+```
+
+Le domaine personnalisé se rattache ensuite à `mur-message-edge` dans Cloudflare. La variable `ORIGIN_URL` reste `https://mur-message.vercel.app` tant que le backend n’a pas été réécrit pour Workers. Cette étape est réversible : retirer la route Cloudflare suffit à revenir directement sur Vercel.
+
 ## Fonctionnement
 
 - Le serveur attribue un pseudo aléatoire unique au navigateur, puis le renouvelle à chaque rechargement et après chaque publication réussie. Chaque message conserve le pseudo utilisé au moment de son envoi.
